@@ -144,7 +144,9 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
           </button>
           <div className="rounded-lg border border-cyan-500/25 bg-[#090d16]/95 px-3.5 py-2">
             <div className="font-display text-sm font-bold uppercase tracking-wider text-white">
-              {catalogCar.manufacturer} {catalogCar.model}
+              {catalogCar.manufacturer === catalogCar.model
+                ? catalogCar.model
+                : `${catalogCar.manufacturer} ${catalogCar.model}`}
             </div>
             <div className="flex items-center gap-2 text-[11px] text-slate-400">
               <span className="text-cyan-300">{catalogCar.category}</span>
@@ -396,7 +398,9 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        {car.manufacturer}
+                        {car.manufacturer === car.model
+                          ? `Custom Spec · ${car.year}`
+                          : car.manufacturer}
                       </span>
                       {owned?.selected ? (
                         <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-400">

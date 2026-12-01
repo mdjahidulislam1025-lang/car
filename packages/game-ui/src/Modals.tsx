@@ -1648,7 +1648,11 @@ export const RaceResultModal: React.FC<{
         {unlockedCar && (
           <div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-3 text-center text-xs font-bold text-emerald-300">
             <Sparkles className="h-4 w-4" />
-            New Vehicle Unlocked: {unlockedCar.manufacturer} {unlockedCar.model}!
+            New Vehicle Unlocked:{' '}
+            {unlockedCar.manufacturer === unlockedCar.model
+              ? unlockedCar.model
+              : `${unlockedCar.manufacturer} ${unlockedCar.model}`}
+            !
           </div>
         )}
 

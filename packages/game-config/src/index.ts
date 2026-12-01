@@ -53,8 +53,8 @@ export const DEFAULT_UPGRADES: VehicleUpgrades = {
 export const VEHICLE_CATALOG: VehicleCatalogEntry[] = [
   {
     vehicleId: 'sr_apex_gt',
-    manufacturer: 'Apex Motors',
-    model: 'GT-R1 Coupe',
+    manufacturer: 'JAHID CAR',
+    model: 'JAHID CAR',
     category: 'Sports Cars',
     bodyStyle: 'supercar',
     year: 2026,

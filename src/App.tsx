@@ -1048,7 +1048,11 @@ export default function App() {
         }
         await syncBoundedProgressionFirestore(fbUser.uid, updatedProfile);
       }
-      showToast(`Unlocked ${cat.manufacturer} ${cat.model}!`);
+      showToast(
+        `Unlocked ${
+          cat.manufacturer === cat.model ? cat.model : `${cat.manufacturer} ${cat.model}`
+        }!`,
+      );
     },
     [getApiAuthHeaders, profile, showToast],
   );
@@ -1553,7 +1557,9 @@ export default function App() {
                     Active Ride
                   </div>
                   <div className="text-xs font-bold text-white">
-                    {selectedCatalogCar.manufacturer} {selectedCatalogCar.model}
+                    {selectedCatalogCar.manufacturer === selectedCatalogCar.model
+                      ? selectedCatalogCar.model
+                      : `${selectedCatalogCar.manufacturer} ${selectedCatalogCar.model}`}
                   </div>
                 </div>
               </button>
