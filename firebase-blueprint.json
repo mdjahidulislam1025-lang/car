@@ -1,0 +1,245 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Player account profile and progression state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[a-zA-Z0-9_\\- ]+$" },
+        "displayName": { "type": "string", "maxLength": 64 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "level": { "type": "number" },
+        "xp": { "type": "number" },
+        "coins": { "type": "number" },
+        "totalRaces": { "type": "number" },
+        "totalWins": { "type": "number" },
+        "bestLapByTrack": { "type": "object" },
+        "completedCareerIds": { "type": "array" },
+        "vipPass": { "type": "boolean" },
+        "seasonPass": { "type": "boolean" },
+        "claimedMissionIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "level", "xp", "coins", "totalRaces", "totalWins", "createdAt", "updatedAt"]
+    },
+    "VehicleCatalogItem": {
+      "title": "VehicleCatalogItem",
+      "description": "Server-managed vehicle catalog entry.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 64 },
+        "manufacturer": { "type": "string", "maxLength": 64 },
+        "model": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "maxLength": 32 },
+        "licenseStatus": { "type": "string", "enum": ["original_placeholder", "licensed_pending", "licensed_approved"] },
+        "published": { "type": "boolean" }
+      },
+      "required": ["vehicleId", "manufacturer", "model", "category", "licenseStatus", "published"]
+    },
+    "OwnedVehicle": {
+      "title": "OwnedVehicle",
+      "description": "Player-owned vehicle customization and upgrade state (supports bodyKit, neonColor, windowTint, vinylStyle, turboLevel and selling non-starter cars).",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "owned": { "type": "boolean" },
+        "selected": { "type": "boolean" },
+        "upgrades": { "type": "object" },
+        "paint": { "type": "object" },
+        "acquiredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "owned", "selected", "upgrades", "paint", "acquiredAt"]
+    },
+    "Track": {
+      "title": "Track",
+      "description": "Published racing circuit metadata.",
+      "type": "object",
+      "properties": {
+        "trackId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 80 },
+        "environment": { "type": "string", "maxLength": 40 },
+        "difficulty": { "type": "string", "maxLength": 24 },
+        "published": { "type": "boolean" }
+      },
+      "required": ["trackId", "name", "environment", "difficulty", "published"]
+    },
+    "Race": {
+      "title": "Race",
+      "description": "Official race session metadata.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128 },
+        "trackId": { "type": "string", "maxLength": 64 },
+        "mode": { "type": "string", "maxLength": 32 },
+        "playerCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["waiting", "countdown", "racing", "finished"] },
+        "startedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "trackId", "mode", "playerCount", "status", "startedAt"]
+    },
+    "RaceResult": {
+      "title": "RaceResult",
+      "description": "Player result entry within a race.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 24 },
+        "vehicleId": { "type": "string", "maxLength": 64 },
+        "trackId": { "type": "string", "maxLength": 64 },
+        "mode": { "type": "string", "maxLength": 32 },
+        "position": { "type": "number" },
+        "finishTimeMs": { "type": "number" },
+        "bestLapMs": { "type": "number" },
+        "checkpoints": { "type": "number" },
+        "xpAwarded": { "type": "number" },
+        "coinsAwarded": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "trackId", "mode", "position", "finishTimeMs", "bestLapMs", "checkpoints", "xpAwarded", "coinsAwarded", "createdAt"]
+    },
+    "LeaderboardPlayer": {
+      "title": "LeaderboardPlayer",
+      "description": "Seasonal leaderboard entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 24 },
+        "rating": { "type": "number" },
+        "wins": { "type": "number" },
+        "bestLapMs": { "type": "number" },
+        "vehicleId": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "rating", "wins", "bestLapMs", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable economy ledger record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["credit", "debit"] },
+        "amount": { "type": "number" },
+        "source": { "type": "string", "maxLength": 40 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "type", "amount", "source", "referenceId", "createdAt"]
+    },
+    "RewardClaim": {
+      "title": "RewardClaim",
+      "description": "Idempotent reward claim record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "rewardType": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "claimed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "rewardType", "status", "createdAt"]
+    },
+    "Achievement": {
+      "title": "Achievement",
+      "description": "Achievement catalog definition.",
+      "type": "object",
+      "properties": {
+        "achievementId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 64 },
+        "rewardCoins": { "type": "number" }
+      },
+      "required": ["achievementId", "title", "rewardCoins"]
+    },
+    "PlayerAchievement": {
+      "title": "PlayerAchievement",
+      "description": "Player achievement unlock progress.",
+      "type": "object",
+      "properties": {
+        "achievementId": { "type": "string", "maxLength": 64 },
+        "unlocked": { "type": "boolean" },
+        "progress": { "type": "number" }
+      },
+      "required": ["achievementId", "unlocked", "progress"]
+    },
+    "DailyReward": {
+      "title": "DailyReward",
+      "description": "Player daily streak tracker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "lastClaimDate": { "type": "string", "maxLength": 16 },
+        "currentStreak": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lastClaimDate", "currentStreak", "updatedAt"]
+    },
+    "GameConfig": {
+      "title": "GameConfig",
+      "description": "Remote game configuration document.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string", "maxLength": 24 },
+        "maintenanceMode": { "type": "boolean" },
+        "adsEnabled": { "type": "boolean" },
+        "minimumClientVersion": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["version", "maintenanceMode", "adsEnabled", "minimumClientVersion"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Player profile and progression."
+    },
+    "/vehicleCatalog/{vehicleId}": {
+      "schema": { "$ref": "#/entities/VehicleCatalogItem" },
+      "description": "Published vehicles catalog."
+    },
+    "/users/{uid}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/OwnedVehicle" },
+      "description": "Player-owned vehicles and tuning upgrades."
+    },
+    "/tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/Track" },
+      "description": "Published racing circuits."
+    },
+    "/races/{raceId}": {
+      "schema": { "$ref": "#/entities/Race" },
+      "description": "Race session records."
+    },
+    "/races/{raceId}/results/{uid}": {
+      "schema": { "$ref": "#/entities/RaceResult" },
+      "description": "Per-player validated race results."
+    },
+    "/leaderboards/{seasonId}/players/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardPlayer" },
+      "description": "Seasonal rankings."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Economy audit ledger."
+    },
+    "/rewardClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/RewardClaim" },
+      "description": "Idempotent reward claim registry."
+    },
+    "/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/Achievement" },
+      "description": "Global achievement catalog."
+    },
+    "/users/{uid}/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/PlayerAchievement" },
+      "description": "Player achievement progress."
+    },
+    "/dailyRewards/{uid}": {
+      "schema": { "$ref": "#/entities/DailyReward" },
+      "description": "Daily login streak state."
+    },
+    "/gameConfig/{configId}": {
+      "schema": { "$ref": "#/entities/GameConfig" },
+      "description": "Remote runtime configuration."
+    }
+  }
+}

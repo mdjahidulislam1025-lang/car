@@ -1,0 +1,351 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidUserPayload(data, uid) {
+      return data.keys().hasAll([
+        'uid', 'username', 'displayName', 'photoURL', 'email',
+        'level', 'xp', 'coins', 'totalRaces', 'totalWins', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'username', 'displayName', 'photoURL', 'email',
+        'level', 'xp', 'coins', 'totalRaces', 'totalWins',
+        'bestLapByTrack', 'completedCareerIds', 'vipPass', 'seasonPass', 'claimedMissionIds',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid == uid
+      && data.username is string && data.username.size() >= 2 && data.username.size() <= 24
+      && data.displayName is string && data.displayName.size() <= 64
+      && data.photoURL is string && data.photoURL.size() <= 512
+      && data.email is string && data.email.size() <= 160
+      && data.level is int && data.level >= 1 && data.level <= 200
+      && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+      && data.coins is int && data.coins >= 0 && data.coins <= 50000000
+      && data.totalRaces is int && data.totalRaces >= 0 && data.totalRaces <= 1000000
+      && data.totalWins is int && data.totalWins >= 0 && data.totalWins <= 1000000
+      && (!('bestLapByTrack' in data) || data.bestLapByTrack is map)
+      && (!('completedCareerIds' in data) || (data.completedCareerIds is list && data.completedCareerIds.size() <= 50))
+      && (!('vipPass' in data) || data.vipPass is bool)
+      && (!('seasonPass' in data) || data.seasonPass is bool)
+      && (!('claimedMissionIds' in data) || (data.claimedMissionIds is list && data.claimedMissionIds.size() <= 50));
+    }
+
+    function isValidOwnedVehicle(data, vehicleId) {
+      return data.keys().hasAll(['vehicleId', 'owned', 'selected', 'upgrades', 'paint', 'acquiredAt'])
+      && data.keys().hasOnly(['vehicleId', 'owned', 'selected', 'upgrades', 'paint', 'acquiredAt'])
+      && data.vehicleId == vehicleId
+      && data.owned is bool && data.owned == true
+      && data.selected is bool
+      && data.upgrades is map
+      && data.upgrades.keys().hasAll(['engineLevel', 'brakesLevel', 'handlingLevel', 'nitroLevel'])
+      && data.upgrades.keys().hasOnly(['engineLevel', 'turboLevel', 'brakesLevel', 'handlingLevel', 'nitroLevel'])
+      && data.upgrades.engineLevel is int && data.upgrades.engineLevel >= 0 && data.upgrades.engineLevel <= 5
+      && (!('turboLevel' in data.upgrades) || (data.upgrades.turboLevel is int && data.upgrades.turboLevel >= 0 && data.upgrades.turboLevel <= 5))
+      && data.upgrades.brakesLevel is int && data.upgrades.brakesLevel >= 0 && data.upgrades.brakesLevel <= 5
+      && data.upgrades.handlingLevel is int && data.upgrades.handlingLevel >= 0 && data.upgrades.handlingLevel <= 5
+      && data.upgrades.nitroLevel is int && data.upgrades.nitroLevel >= 0 && data.upgrades.nitroLevel <= 5
+      && data.paint is map
+      && data.paint.keys().hasAll(['bodyColor', 'caliperColor', 'rimColor', 'rimStyle', 'spoilerStyle', 'finish'])
+      && data.paint.keys().hasOnly([
+        'bodyColor', 'caliperColor', 'rimColor', 'rimStyle', 'spoilerStyle', 'finish',
+        'bodyKit', 'neonColor', 'windowTint', 'vinylStyle'
+      ])
+      && data.paint.bodyColor is string && data.paint.bodyColor.size() <= 16
+      && data.paint.caliperColor is string && data.paint.caliperColor.size() <= 16
+      && data.paint.rimColor is string && data.paint.rimColor.size() <= 16
+      && data.paint.rimStyle is string && data.paint.rimStyle.size() <= 24
+      && data.paint.spoilerStyle is string && data.paint.spoilerStyle.size() <= 24
+      && data.paint.finish is string && data.paint.finish.size() <= 16
+      && (!('bodyKit' in data.paint) || (data.paint.bodyKit is string && data.paint.bodyKit.size() <= 24))
+      && (!('neonColor' in data.paint) || (data.paint.neonColor is string && data.paint.neonColor.size() <= 16))
+      && (!('windowTint' in data.paint) || (data.paint.windowTint is string && data.paint.windowTint.size() <= 24))
+      && (!('vinylStyle' in data.paint) || (data.paint.vinylStyle is string && data.paint.vinylStyle.size() <= 24))
+      && data.acquiredAt is timestamp;
+    }
+
+    function isValidRaceResult(data, uid) {
+      return data.keys().hasAll([
+        'uid', 'username', 'vehicleId', 'trackId', 'mode',
+        'position', 'finishTimeMs', 'bestLapMs', 'checkpoints',
+        'xpAwarded', 'coinsAwarded', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'raceId', 'uid', 'username', 'vehicleId', 'trackId', 'mode',
+        'position', 'finishTimeMs', 'bestLapMs', 'checkpoints',
+        'xpAwarded', 'coinsAwarded', 'createdAt'
+      ])
+      && data.uid == uid
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 24
+      && data.vehicleId is string && isValidId(data.vehicleId)
+      && data.trackId is string && isValidId(data.trackId)
+      && data.mode is string && data.mode.size() <= 32
+      && data.position is int && data.position >= 1 && data.position <= 8
+      && data.finishTimeMs is int && data.finishTimeMs >= 1000 && data.finishTimeMs <= 3600000
+      && data.bestLapMs is int && data.bestLapMs >= 0 && data.bestLapMs <= 3600000
+      && data.checkpoints is int && data.checkpoints >= 0 && data.checkpoints <= 500
+      && data.xpAwarded is int && data.xpAwarded >= 0 && data.xpAwarded <= 5000
+      && data.coinsAwarded is int && data.coinsAwarded >= 0 && data.coinsAwarded <= 6000
+      && data.createdAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data, uid) {
+      return data.keys().hasAll(['uid', 'username', 'rating', 'wins', 'bestLapMs', 'vehicleId', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'username', 'rating', 'wins', 'bestLapMs', 'vehicleId', 'updatedAt'])
+      && data.uid == uid
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 24
+      && data.rating is int && data.rating >= 0 && data.rating <= 100000
+      && data.wins is int && data.wins >= 0 && data.wins <= 1000000
+      && data.bestLapMs is int && data.bestLapMs >= 0 && data.bestLapMs <= 3600000
+      && data.vehicleId is string && isValidId(data.vehicleId)
+      && data.updatedAt == request.time;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['uid', 'type', 'amount', 'source', 'referenceId', 'createdAt'])
+      && data.keys().hasOnly(['transactionId', 'uid', 'type', 'amount', 'source', 'referenceId', 'createdAt'])
+      && data.uid == request.auth.uid
+      && data.type in ['credit', 'debit']
+      && data.amount is int && data.amount > 0 && data.amount <= 25000
+      && data.source is string && data.source.size() <= 40
+      && data.referenceId is string && data.referenceId.size() <= 128
+      && data.createdAt == request.time;
+    }
+
+    function isValidRewardClaim(data) {
+      return data.keys().hasAll(['uid', 'rewardType', 'amountCoins', 'amountXp', 'status', 'createdAt'])
+      && data.keys().hasOnly(['claimId', 'uid', 'rewardType', 'amountCoins', 'amountXp', 'status', 'nonce', 'createdAt'])
+      && data.uid == request.auth.uid
+      && data.rewardType is string && data.rewardType.size() <= 32
+      && data.amountCoins is int && data.amountCoins >= 0 && data.amountCoins <= 5000
+      && data.amountXp is int && data.amountXp >= 0 && data.amountXp <= 3000
+      && data.status == 'claimed'
+      && (!('nonce' in data) || (data.nonce is string && data.nonce.size() <= 128))
+      && data.createdAt == request.time;
+    }
+
+    function isValidDailyReward(data, uid) {
+      return data.keys().hasAll(['uid', 'lastClaimDate', 'currentStreak', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'lastClaimDate', 'currentStreak', 'updatedAt'])
+      && data.uid == uid
+      && data.lastClaimDate is string && data.lastClaimDate.size() == 10
+      && data.currentStreak is int && data.currentStreak >= 1 && data.currentStreak <= 365
+      && data.updatedAt == request.time;
+    }
+
+    function isValidPlayerAchievement(data, achievementId) {
+      return data.keys().hasAll(['achievementId', 'unlocked', 'progress'])
+      && data.keys().hasOnly(['achievementId', 'unlocked', 'progress', 'unlockedAt'])
+      && data.achievementId == achievementId
+      && data.unlocked is bool
+      && data.progress is int && data.progress >= 0 && data.progress <= 1000000;
+    }
+
+    // Health probe path used by startup connection check
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Player Profile (PII isolated strictly to owner)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserPayload(incoming(), uid)
+        && incoming().level == 1
+        && incoming().xp == 0
+        && incoming().coins == 0
+        && incoming().totalRaces == 0
+        && incoming().totalWins == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserPayload(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Profile metadata edit
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'photoURL', 'updatedAt'])
+          ||
+          // Action 2: Bounded progression / garage spend sync
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'xp', 'level', 'coins', 'totalRaces', 'totalWins',
+              'bestLapByTrack', 'completedCareerIds', 'vipPass', 'seasonPass', 'claimedMissionIds', 'updatedAt'
+            ])
+            && incoming().coins <= existing().coins + 10000
+            && incoming().xp >= existing().xp && incoming().xp <= existing().xp + 3000
+            && incoming().level >= existing().level && incoming().level <= existing().level + 2
+            && incoming().totalRaces >= existing().totalRaces && incoming().totalRaces <= existing().totalRaces + 1
+            && incoming().totalWins >= existing().totalWins && incoming().totalWins <= existing().totalWins + 1
+          )
+        );
+
+      allow delete: if false;
+
+      // Owned Garage Vehicles
+      match /vehicles/{vehicleId} {
+        allow get: if isValidId(uid) && isValidId(vehicleId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+
+        allow create: if isValidId(uid)
+          && isValidId(vehicleId)
+          && isOwner(uid)
+          && isValidOwnedVehicle(incoming(), vehicleId)
+          && incoming().acquiredAt == request.time;
+
+        allow update: if isValidId(uid)
+          && isValidId(vehicleId)
+          && isOwner(uid)
+          && isValidOwnedVehicle(incoming(), vehicleId)
+          && incoming().acquiredAt == existing().acquiredAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['selected', 'upgrades', 'paint']);
+
+        allow delete: if isValidId(uid)
+          && isValidId(vehicleId)
+          && isOwner(uid)
+          && vehicleId != 'sr_apex_gt';
+      }
+
+      // Player Achievements
+      match /achievements/{achievementId} {
+        allow get: if isValidId(uid) && isValidId(achievementId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create, update: if isValidId(uid)
+          && isValidId(achievementId)
+          && isOwner(uid)
+          && isValidPlayerAchievement(incoming(), achievementId);
+        allow delete: if false;
+      }
+    }
+
+    // Server-managed catalogs (read-only for verified signed-in players)
+    match /vehicleCatalog/{vehicleId} {
+      allow get: if isValidId(vehicleId) && isSignedIn() && existing().published == true;
+      allow list: if isSignedIn() && existing().published == true;
+      allow write: if false;
+    }
+
+    match /tracks/{trackId} {
+      allow get: if isValidId(trackId) && isSignedIn() && existing().published == true;
+      allow list: if isSignedIn() && existing().published == true;
+      allow write: if false;
+    }
+
+    match /achievements/{achievementId} {
+      allow get: if isValidId(achievementId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /gameConfig/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Race Records & Results
+    match /races/{raceId} {
+      allow get: if isValidId(raceId) && isSignedIn();
+      allow list: if isSignedIn() && existing().status in ['waiting', 'countdown', 'racing', 'finished'];
+      allow create: if isValidId(raceId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['roomId', 'trackId', 'mode', 'playerCount', 'status', 'startedAt'])
+        && incoming().keys().hasOnly(['raceId', 'roomId', 'trackId', 'mode', 'playerCount', 'status', 'startedAt', 'finishedAt'])
+        && incoming().roomId is string && incoming().roomId.size() <= 128
+        && incoming().trackId is string && isValidId(incoming().trackId)
+        && incoming().mode is string && incoming().mode.size() <= 32
+        && incoming().playerCount is int && incoming().playerCount >= 1 && incoming().playerCount <= 8
+        && incoming().status == 'finished'
+        && incoming().startedAt is timestamp;
+      allow update, delete: if false;
+
+      match /results/{uid} {
+        allow get: if isValidId(raceId) && isValidId(uid) && isOwner(uid);
+        allow list: if isValidId(raceId) && isVerifiedUser() && existing().uid == request.auth.uid;
+        allow create: if isValidId(raceId)
+          && isValidId(uid)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/races/$(raceId))
+          && isValidRaceResult(incoming(), uid);
+        allow update, delete: if false;
+      }
+    }
+
+    // Collection-group / personal race history helper if queried directly
+    match /{path=**}/results/{uid} {
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+    }
+
+    // Seasonal Leaderboards (public read for signed-in players; owner-restricted write)
+    match /leaderboards/{seasonId}/players/{uid} {
+      allow get: if isValidId(seasonId) && isValidId(uid) && isSignedIn();
+      allow list: if isValidId(seasonId) && isSignedIn();
+      allow create, update: if isValidId(seasonId)
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidLeaderboardEntry(incoming(), uid);
+      allow delete: if false;
+    }
+
+    // Economy Transactions (Immutable, owner-isolated)
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isVerifiedUser() && existing().uid == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+      allow create: if isValidId(transactionId) && isVerifiedUser() && isValidTransaction(incoming());
+      allow update, delete: if false;
+    }
+
+    // Idempotent Reward Claims (Immutable once claimed, owner-isolated)
+    match /rewardClaims/{claimId} {
+      allow get: if isValidId(claimId) && isVerifiedUser() && existing().uid == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+      allow create: if isValidId(claimId) && isVerifiedUser() && isValidRewardClaim(incoming());
+      allow update, delete: if false;
+    }
+
+    // Daily Rewards Streak
+    match /dailyRewards/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create, update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidDailyReward(incoming(), uid);
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,1346 @@
+TREET RACING — Final Production Technical Blueprint
+
+
+
+
+
+
+
+
+rawpixel.com
+
+
+STREET RACING
+Android + Web
+Production Architecture
+100–1,000 Initial Players
+
+Realistic graphics · Online multiplayer · Free-to-play · Ad-supported
+
+এখন আমরা শুধু গেমের ডিজাইন নয়, বাস্তবে deploy করা যায় এমন একটি technical architecture তৈরি করব।
+
+তোমার নির্ধারিত সীমাবদ্ধতা অনুযায়ী আমার প্রধান সিদ্ধান্ত:
+- Game engine: Three.js + React Three Fiber + Rapier.
+- Frontend: React + TypeScript + Vite.
+- Authentication: Firebase Authentication.
+- Database: Cloud Firestore.
+- Multiplayer: Node.js + Socket.IO.
+- Backend hosting: Google Cloud Run.
+- Web hosting: Vercel.
+- Game asset storage: Cloudflare R2.
+- Android: Capacitor + Android Studio.
+- Advertising: Android-এ AdMob; Web-এ পৃথক অনুমোদিত advertising integration.
+Architecture recommendation
+ ১০০–১,০০০ প্রাথমিক খেলোয়াড়ের জন্য শুরুতে Kubernetes বা বড় dedicated server দরকার নেই। একটি ছোট, horizontally scalable multiplayer service এবং managed Firebase services দিয়ে শুরু করাই বেশি যুক্তিসংগত।
+
+একটি বিষয় পরিষ্কার: ১,০০০ registered player আর ১,০০০ simultaneous online player এক নয়। নিচের architecture-টি প্রাথমিকভাবে ১,০০০ registered users এবং আনুমানিক ৫০–১০০ concurrent users ধরে পরিকল্পিত। একসঙ্গে ১,০০০ জন খেললে আলাদা capacity testing ও scaling লাগবে।
+
+১. Complete System Architecture
+Street Racing Production Architecture
+GAME CLIENT
+
+Android · Web · React · Three.js · Rapier
+
+
+Firebase Auth
+
+Identity & Tokens
+
+
+Firestore
+
+Player Data & Progress
+
+
+Cloud Run API
+
+REST API & Validation
+
+
+Socket.IO
+
+Real-time Multiplayer
+
+
+
+
+Cloud Run + Cloud Storage
+
+Game server · Matchmaking · Race results · Asset delivery
+
+
+Persistent Data & Assets
+
+Firestore · Cloudflare R2 · Logs & Backups
+
+
+১.১ কোন সার্ভিস কী কাজ করবে?
+Service	কাজ
+Vercel	Web game hosting
+Firebase Auth	Login ও player identity
+Firestore	Profile, coins, vehicles, results
+Cloud Run REST API	Secure game operations
+Cloud Run Socket Server	Multiplayer
+Cloudflare R2	3D models, textures, audio
+AdMob	Android ads
+Cloud Monitoring	Server monitoring
+
+গুরুত্বপূর্ণ: Multiplayer room state Firestore-এ বারবার লিখবে না। Live player positions Socket.IO memory-তে থাকবে। Race শেষ হলে validated result Firestore-এ সংরক্ষণ হবে।
+২. Production Database Schema
+এবার database-কে এমনভাবে সাজাব, যাতে ভবিষ্যতে ১,০০০ থেকে ১০,০০০ বা তার বেশি খেলোয়াড় হলেও নতুন করে পুরো database বানাতে না হয়।
+২.১ Firestore Collection Structure
+
+street-racing/
+│
+├── users/{uid}
+│   ├── username
+│   ├── displayName
+│   ├── photoURL
+│   ├── email
+│   ├── level
+│   ├── xp
+│   ├── coins
+│   ├── totalRaces
+│   ├── totalWins
+│   ├── createdAt
+│   └── updatedAt
+│
+├── vehicleCatalog/{vehicleId}
+│   ├── manufacturer
+│   ├── model
+│   ├── category
+│   ├── specifications
+│   ├── assetUrls
+│   ├── licenseStatus
+│   └── published
+│
+├── users/{uid}/vehicles/{vehicleId}
+│   ├── owned
+│   ├── selected
+│   ├── upgrades
+│   ├── paint
+│   └── acquiredAt
+│
+├── tracks/{trackId}
+│   ├── name
+│   ├── environment
+│   ├── assetUrls
+│   ├── difficulty
+│   └── published
+│
+├── races/{raceId}
+│   ├── roomId
+│   ├── trackId
+│   ├── mode
+│   ├── playerCount
+│   ├── status
+│   ├── startedAt
+│   └── finishedAt
+│
+├── races/{raceId}/results/{uid}
+│   ├── position
+│   ├── finishTimeMs
+│   ├── bestLapMs
+│   ├── checkpoints
+│   ├── xpAwarded
+│   └── coinsAwarded
+│
+├── leaderboards/{seasonId}/players/{uid}
+│   ├── username
+│   ├── rating
+│   ├── wins
+│   ├── bestLapMs
+│   └── updatedAt
+│
+├── transactions/{transactionId}
+│   ├── uid
+│   ├── type
+│   ├── amount
+│   ├── source
+│   ├── referenceId
+│   └── createdAt
+│
+├── rewardClaims/{claimId}
+│   ├── uid
+│   ├── rewardType
+│   ├── status
+│   └── createdAt
+│
+├── achievements/{achievementId}
+│
+├── users/{uid}/achievements/{achievementId}
+│
+├── dailyRewards/{uid}
+│   ├── lastClaimDate
+│   ├── currentStreak
+│   └── updatedAt
+│
+└── gameConfig/{configId}
+    ├── version
+    ├── maintenanceMode
+    ├── adsEnabled
+    └── minimumClientVersion
+
+
+
+২.২ Data Type Specification
+এই schema অনুসারে data type নির্ধারণ করবে।
+Field	Type	Example
+uid	String	Firebase UID
+username	String	Racer001
+level	Number	12
+xp	Number	2450
+coins	Number	1500
+totalRaces	Number	35
+totalWins	Number	10
+finishTimeMs	Number	125400
+owned	Boolean	true
+licenseStatus	String	approved
+createdAt	Timestamp	Server timestamp
+
+গুরুত্বপূর্ণ Database Rules:
+1. Coins, XP, ranking এবং rewards কেবল trusted backend পরিবর্তন করবে।
+2. Player নিজের username ও profile photo পরিবর্তন করতে পারবে।
+3. Vehicle catalog শুধু Admin পরিবর্তন করবে।
+4. Race results client থেকে সরাসরি লেখা যাবে না।
+5. প্রতিটি financial/reward transaction-এর unique ID থাকবে।
+6. Reward claim-এ idempotency নিশ্চিত করতে হবে, যাতে একই reward দুইবার পাওয়া না যায়।
+২.৩ Firebase Security Rules
+নিচের Rules একটি নিরাপদ প্রাথমিক baseline। এটি সরাসরি ব্যবহার করার আগে Emulator Suite-এ পরীক্ষা করবে এবং তোমার query structure অনুযায়ী adjust করবে।
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Public player profile with restricted updates
+    match /users/{uid} {
+      allow read: if signedIn() && isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'username',
+          'displayName',
+          'photoURL',
+          'email',
+          'level',
+          'xp',
+          'coins',
+          'totalRaces',
+          'totalWins',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.level == 1
+        && request.resource.data.xp == 0
+        && request.resource.data.coins == 0;
+
+      allow update: if isOwner(uid)
+        && request.resource.data
+          .diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'username',
+            'displayName',
+            'photoURL',
+            'updatedAt'
+          ]);
+
+      allow delete: if false;
+
+      // Player-owned vehicles are read-only from clients
+      match /vehicles/{vehicleId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      match /achievements/{achievementId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    // Public catalog
+    match /vehicleCatalog/{vehicleId} {
+      allow read: if signedIn()
+        && resource.data.published == true;
+      allow write: if false;
+    }
+
+    match /tracks/{trackId} {
+      allow read: if signedIn()
+        && resource.data.published == true;
+      allow write: if false;
+    }
+
+    // Race documents and results are server controlled
+    match /races/{raceId} {
+      allow read: if signedIn();
+      allow write: if false;
+
+      match /results/{uid} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    // Public leaderboard, server writes only
+    match /leaderboards/{seasonId}/players/{uid} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Economy records
+    match /transactions/{transactionId} {
+      allow read: if signedIn()
+        && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /rewardClaims/{claimId} {
+      allow read: if signedIn()
+        && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /dailyRewards/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    match /achievements/{achievementId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Configuration is read-only for clients
+    match /gameConfig/{configId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+
+
+
+বিশেষ সতর্কতা: Firebase Admin SDK ব্যবহার করা backend এই Security Rules bypass করে। তাই backend-এর IAM permissions, authentication verification, input validation এবং authorization-ও বাধ্যতামূলক। 
+Firebase+1
+
+
+৩. Backend API Specification
+Backend-কে দুটি ভাগে রাখব:
+- REST API: Login verification, profile, garage, rewards, results।
+- WebSocket API: Matchmaking এবং live racing।
+৩.১ REST API Endpoints
+Base URL:
+
+https://api.streetracing.example.com/v1
+
+এটি placeholder domain; তোমার নিজের deployed API URL বসাতে হবে।
+Method	Endpoint	কাজ
+GET	/health	Server status
+GET	/me	Player profile
+PATCH	/me/profile	Profile update
+GET	/vehicles	Vehicle catalog
+GET	/garage	Owned cars
+POST	/garage/select	Select vehicle
+POST	/garage/upgrade	Upgrade vehicle
+GET	/tracks	Track list
+POST	/matchmaking/join	Find match
+POST	/rooms	Create private room
+POST	/rooms/join	Join room
+POST	/rooms/leave	Leave room
+GET	/leaderboard	Rankings
+GET	/races/history	Race history
+POST	/rewards/claim	Claim eligible reward
+POST	/ads/prepare	Prepare ad reward session
+GET	/config	Game configuration
+
+Authentication
+প্রতিটি protected REST request-এ:
+Authorization: Bearer FIREBASE_ID_TOKEN
+Content-Type: application/json
+
+
+Backend অবশ্যই Firebase Admin SDK দিয়ে ID token verify করবে। Token-এর UID ছাড়া client-supplied UID বিশ্বাস করবে না।
+৩.২ API Request Examples
+Profile
+GET /v1/me
+
+
+Response:
+{
+  "uid": "firebase_uid",
+  "username": "Racer001",
+  "level": 5,
+  "xp": 1200,
+  "coins": 500,
+  "totalRaces": 20,
+  "totalWins": 6
+}
+
+
+Join Matchmaking
+{
+  "trackId": "city_night",
+  "vehicleId": "car_001",
+  "region": "asia"
+}
+
+
+Create Private Room
+{
+  "trackId": "mountain_highway",
+  "maxPlayers": 8,
+  "isPrivate": true
+}
+
+
+Select Vehicle
+{
+  "vehicleId": "car_001"
+}
+
+
+Client শুধু vehicle selection request করবে। Backend যাচাই করবে গাড়িটি player-এর owned vehicle কি না।
+৩.৩ WebSocket Events
+Multiplayer Event Flow
+1. Client → Server
+   
+   player:authenticate
+2. Client → Server
+   
+   matchmaking:join
+3. Server → Clients
+   
+   matchmaking:found
+4. Server → Clients
+   
+   room:ready
+5. Server → Clients
+   
+   race:countdown
+6. Client → Server
+   
+   vehicle:input
+7. Server → Clients
+   
+   race:state
+8. Server → Clients
+   
+   race:finished
+
+Vehicle Input Example
+{
+  "type": "vehicle:input",
+  "sequence": 105,
+  "throttle": 0.85,
+  "brake": 0,
+  "steering": -0.25,
+  "handbrake": false,
+  "nitro": true
+}
+
+
+এখানে client-এর পাঠানো position, speed বা race result সরাসরি বিশ্বাস করবে না। Client শুধু control input পাঠাবে; server game rules অনুযায়ী validate করবে।
+
+Multiplayer fairness: শুরুতে server-side input validation, maximum acceleration/steering limits, checkpoint order এবং finish-time validation রাখবে। পূর্ণ server-authoritative physics আরও কঠিন এবং ব্যয়বহুল; পরবর্তী ধাপে এটি শক্তিশালী করবে।
+
+৪. Multiplayer Server Architecture
+এটি Street Racing-এর সবচেয়ে গুরুত্বপূর্ণ technical অংশ।
+৪.১ Recommended Server Design
+Cloud Run — REST API
+
+Profile · Garage · Rewards · Race History
+
+
+Cloud Run — Multiplayer Server
+
+Socket.IO · Matchmaking · Racing Rooms
+
+
+Room State
+
+Active players, race state
+
+
+Firestore
+
+Persistent race results
+
+
+
+
+৪.২ প্রাথমিক Server Configuration
+Setting	Initial Recommendation
+Runtime	Node.js LTS
+Multiplayer	Socket.IO
+Container CPU	1–2 vCPU
+Memory	1–2 GB
+Initial max instances	1
+Min instances	0
+Room capacity	8 players
+Server tick target	20–30 Hz
+Client rendering	60 FPS target
+Reconnect	Enabled
+Region	Closest practical to initial users
+
+এগুলো starting configuration, performance guarantee নয়। Load testing অনুযায়ী পরিবর্তন করতে হবে।
+
+একটি গুরুত্বপূর্ণ Cloud Run limitation: WebSocket connection timeout-এর মধ্যে থাকে, reconnect support প্রয়োজন এবং একাধিক instance-এ room state synchronize করতে external coordination দরকার। Cloud Run-এর session affinity best-effort; এটি নিশ্চিতভাবে একই instance-এ reconnect করায় না। তাই প্রথম MVP-তে একটি multiplayer instance রাখব। একাধিক instance চালানোর আগে Redis-compatible shared adapter এবং shared room state যুক্ত করব। 
+Google Cloud Documentation+1
+
+৪.৩ Room Management
+প্রতিটি Room-এ থাকবে:
+interface RaceRoom {
+  roomId: string;
+  trackId: string;
+  hostUid: string;
+  status: "waiting" | "countdown" | "racing" | "finished";
+  maxPlayers: number;
+  players: RacePlayer[];
+  createdAt: number;
+  startTime?: number;
+}
+
+
+প্রতিটি Player:
+interface RacePlayer {
+  uid: string;
+  socketId: string;
+  vehicleId: string;
+  ready: boolean;
+  connected: boolean;
+  checkpointIndex: number;
+  finishTimeMs?: number;
+}
+
+
+৪.৪ Scaling Strategy
+Growth Plan
+1. Stage 1 — 100 Players
+   Start here
+   Single multiplayer instance, limited room count, in-memory room state, Firebase persistence.
+2. Stage 2 — 500 Players
+   
+   Redis-compatible Socket.IO adapter, shared matchmaking coordination, load testing এবং instance scaling.
+3. Stage 3 — 1,000 Players
+   
+   Multiple game-server instances, regional capacity planning, shared session/room state, monitoring এবং autoscaling.
+
+এখানে ১,০০০ concurrent connections মানেই ১,০০০ concurrent racers নয়। ৮ জনের Room ধরে ১,০০০ simultaneous racers-এর জন্য প্রায় ১২৫টি active room লাগবে।
+
+৫. Production Security Architecture
+শুধু Firebase Authentication দিলেই Multiplayer Game নিরাপদ হবে না।
+Security Checklist
+- [ ] Firebase ID token verification.
+- [ ] Firebase App Check.
+- [ ] WebSocket authentication.
+- [ ] Request rate limiting.
+- [ ] Room access validation.
+- [ ] Server-side race validation.
+- [ ] Anti-replay sequence numbers.
+- [ ] Duplicate reward protection.
+- [ ] Admin-only access.
+- [ ] Environment secrets protection.
+- [ ] Database backups.
+- [ ] Error logging.
+- [ ] Suspicious player activity monitoring.
+Firebase App Check Android-এর জন্য Play Integrity এবং Web-এর জন্য reCAPTCHA Enterprise ব্যবহার করতে পারে। এটি backend abuse কমাতে সাহায্য করবে, তবে cheat prevention-এর বিকল্প নয়। 
+Firebase+1
+
+Ads Reward Security
+Rewarded Ad দেখার পরে player-কে Coins দেওয়া হবে।
+
+Flow:
+1. Backend একটি unique reward session তৈরি করবে।
+2. Android AdMob rewarded ad দেখাবে।
+3. Google server-side verification callback পাঠাবে।
+4. Backend signature যাচাই করবে।
+5. Transaction ID আগে ব্যবহৃত হয়েছে কি না পরীক্ষা করবে।
+6. এরপর Firestore transaction-এর মাধ্যমে Coins যোগ করবে।
+AdMob SSV callback-এর cryptographic verification এবং duplicate transaction protection ব্যবহার করবে। 
+Google for Developers+1
+
+
+৬. Lowest-Cost Deployment Plan
+এখানে লক্ষ্য হবে শুরুতে অপ্রয়োজনীয় hosting bill না বাড়িয়ে reliability বজায় রাখা।
+Recommended Deployment
+
+
+
+
+
+
+
+
+
+
+Vercel
+
+Web frontend and static delivery
+
+Frontend
+
+
+
+
+
+
+
+
+
+
+
+
+Google Cloud Run
+
+REST API and multiplayer server
+
+Backend
+
+
+
+
+
+
+
+
+
+
+
+
+Firebase
+
+Authentication and Firestore
+
+Database
+
+
+
+
+
+
+
+
+
+
+
+
+Cloudflare R2
+
+3D models, textures, audio files
+
+Storage
+
+
+৬.১ Estimated Initial Budget
+নিচেরটি একটি planning budget, provider-এর verified quotation নয়। প্রকৃত খরচ region, traffic, storage, bandwidth, Firestore reads/writes, WebSocket connection duration এবং ad traffic অনুযায়ী পরিবর্তিত হবে।
+Service	Initial planning
+Vercel	$0–$20/month
+Firebase	Free tier দিয়ে শুরু সম্ভব; usage অনুযায়ী bill
+Cloud Run	Low usage-এ কম; active WebSockets-এ বাড়বে
+Cloudflare R2	Low storage/egress-এ কম
+Domain	আলাদা annual cost
+Android developer account	এককালীন registration fee
+Multiplayer Redis	প্রথম MVP-তে বাদ
+
+Cloud billing-এ Free tier, quota এবং eligibility যাচাই করে নেবে। Cloud Run WebSocket connections সক্রিয় থাকলে billing চলতে পারে, এমনকি API request না থাকলেও।
+
+আমার সিদ্ধান্ত: প্রথমে Redis কিনবে না। একটি game server দিয়ে MVP চালাবে। কিন্তু instance restart হলে active race হারানোর ঝুঁকি থাকবে—তাই reconnect, room expiry এবং race-abort handling শুরু থেকেই তৈরি করতে হবে।
+৬.২ Storage Strategy
+Asset	Recommended location
+3D car models	Cloudflare R2
+Track models	Cloudflare R2
+Textures	Cloudflare R2
+Audio	Cloudflare R2
+Player profile	Firestore
+Player progression	Firestore
+Race results	Firestore
+Temporary room state	Multiplayer server memory
+
+3D assets-এ .glb/.gltf ব্যবহার করো। Texture compress করো এবং প্রয়োজন অনুযায়ী KTX2/Basis texture compression ব্যবহার করো।
+
+৭. Step-by-Step Deployment Instructions
+Step 1 — Google Firebase Project
+
+
+
+
+
+
+
+
+medium.com
+
+
+1. Firebase Console খুলবে।
+2. Create Project নির্বাচন করবে।
+3. Project name: street-racing-prod
+4. Authentication চালু করবে।
+5. Google Sign-in এবং Email/Password enable করবে।
+6. Cloud Firestore create করবে।
+7. Firebase App Check configure করবে।
+8. Firestore Security Rules deploy করবে।
+Production database এবং development database আলাদা রাখবে।
+Step 2 — Google Cloud Run
+
+
+
+
+
+
+
+
+codelabs.developers.google.com
+
+
+1. Google Cloud Console খুলবে।
+2. Firebase-এর সঙ্গে যুক্ত Google Cloud project নির্বাচন করবে।
+3. Billing enable করবে।
+4. Cloud Run API enable করবে।
+5. Artifact Registry enable করবে।
+6. Node.js multiplayer server-এর Docker image তৈরি করবে।
+7. Cloud Run-এ deploy করবে।
+8. WebSocket timeout এবং concurrency সেট করবে।
+9. Secrets environment variables হিসেবে configure করবে।
+Cloud Run-এর official WebSocket guide: Cloud Run WebSocket documentation।
+Step 3 — Cloudflare R2
+
+
+
+
+
+
+
+
+launchfa.st
+
+
+1. Cloudflare Dashboard খুলবে।
+2. R2 Object Storage enable করবে।
+3. Bucket তৈরি করবে: street-racing-assets
+4. Models, textures, audio upload করবে।
+5. Public delivery অথবা signed URL strategy configure করবে।
+6. CORS policy সেট করবে।
+Security: R2-এর secret key কখনো frontend-এ রাখবে না। Asset upload শুধু trusted admin backend করবে।
+Step 4 — Vercel Web Deployment
+
+
+
+
+
+
+
+
+nextjstemplates.com
+
+
+1. GitHub repository তৈরি করবে।
+2. React + TypeScript project push করবে।
+3. Vercel-এ import করবে।
+4. Build command: npm run build
+5. Output directory: dist
+6. Production environment variables যোগ করবে।
+7. Deploy করবে।
+Step 5 — Android Build
+
+
+
+
+
+
+
+
+capgo.app
+
+
+1. Capacitor Android project generate করবে।
+2. Android Studio-তে open করবে।
+3. Landscape orientation সেট করবে।
+4. Mobile touch controls পরীক্ষা করবে।
+5. AdMob test integration করবে।
+6. Signed AAB তৈরি করবে।
+7. Internal testing-এ প্রকাশ করবে।
+Documentation: Capacitor Android Guide।
+
+৮. Environment Variables & Configuration
+AI Studio-কে বলবে সব configuration environment variables থেকে নিতে।
+
+নিচের file structure ব্যবহার করবে:
+
+# Frontend .env.example
+
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_AUTH_DOMAIN=
+VITE_FIREBASE_PROJECT_ID=
+VITE_FIREBASE_STORAGE_BUCKET=
+VITE_FIREBASE_APP_ID=
+
+VITE_API_BASE_URL=
+VITE_SOCKET_URL=
+
+VITE_ASSET_BASE_URL=
+
+# Backend secrets (server only)
+
+FIREBASE_PROJECT_ID=
+GOOGLE_APPLICATION_CREDENTIALS=
+
+R2_ACCOUNT_ID=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+R2_BUCKET_NAME=
+
+ADMob_SSV_PUBLIC_KEY_ENDPOINT=
+
+ALLOWED_ORIGINS=
+NODE_ENV=production
+
+
+
+এগুলো example variable names। Firebase web configuration-এ কিছু public client configuration থাকে; কিন্তু R2 secret, service-account credentials এবং backend secrets কখনো VITE_ variable হিসেবে প্রকাশ করবে না। Cloud Run-এ Secret Manager ব্যবহার করবে।
+Repository Structure
+
+street-racing/
+│
+├── apps/
+│   ├── web/
+│   └── android/
+│
+├── packages/
+│   ├── game-engine/
+│   ├── vehicle-system/
+│   ├── physics/
+│   ├── game-ui/
+│   ├── shared-types/
+│   └── game-config/
+│
+├── backend/
+│   ├── api/
+│   │   ├── routes/
+│   │   ├── middleware/
+│   │   ├── services/
+│   │   └── validators/
+│   │
+│   ├── multiplayer/
+│   │   ├── rooms/
+│   │   ├── matchmaking/
+│   │   ├── simulation/
+│   │   ├── sockets/
+│   │   └── validation/
+│   │
+│   └── shared/
+│
+├── firebase/
+│   ├── firestore.rules
+│   ├── firestore.indexes.json
+│   └── firebase.json
+│
+├── infrastructure/
+│   ├── Dockerfile.api
+│   ├── Dockerfile.multiplayer
+│   └── deployment/
+│
+├── scripts/
+├── tests/
+├── .env.example
+└── README.md
+
+
+
+৯. Google AI Studio — Production Implementation Prompts
+এগুলোই তোমার project-এর সবচেয়ে গুরুত্বপূর্ণ implementation instructions। একসঙ্গে সব paste করবে না। একটি phase সম্পূর্ণ করে পরীক্ষা করবে, তারপর পরেরটি দেবে।
+Phase 1 — Production Project Foundation
+প্রথম Prompt
+PROJECT: STREET RACING
+
+Act as a senior full-stack game architect and production engineer.
+
+Build a production-oriented cross-platform 3D racing game for Android and Web.
+
+FINAL TECHNICAL DECISIONS:
+
+Game name: Street Racing
+Graphics: High-quality realistic, mobile optimized
+Platforms: Android and Web only
+Game mode: Single Player + Real Online Multiplayer
+Expected initial registered users: 100–1,000
+Initial multiplayer capacity target: 50–100 concurrent connections, subject to load testing
+Hosting budget: Lowest-cost reliable architecture
+Monetization: Free to Play + Ads
+Vehicles: Licensed real-world brands only after proper licensing
+
+TECH STACK:
+- React
+- TypeScript
+- Vite
+- Three.js
+- React Three Fiber
+- Rapier Physics
+- Firebase Authentication
+- Cloud Firestore
+- Firebase App Check
+- Node.js
+- Socket.IO
+- Google Cloud Run
+- Cloudflare R2
+- Capacitor Android
+IMPORTANT ARCHITECTURE:
+
+Separate frontend, shared game engine, REST backend and multiplayer server.
+
+Create a monorepo with reusable TypeScript packages.
+
+Keep all game state types shared between client and server.
+
+Use environment-based configuration.
+
+Create development and production environments.
+
+Create the complete folder structure, package configuration, TypeScript configuration and documentation.
+
+Do not build fake functionality.
+
+Start with the foundation and verify that the project builds successfully.
+
+
+
+
+Phase 2 — Firebase Database & Security
+Continue STREET RACING development.
+
+Implement the production Firestore database architecture.
+
+Create these collections:
+- users
+- vehicleCatalog
+- users/{uid}/vehicles
+- tracks
+- races
+- races/{raceId}/results
+- leaderboards
+- transactions
+- rewardClaims
+- achievements
+- users/{uid}/achievements
+- dailyRewards
+- gameConfig
+Requirements:
+1. Define TypeScript interfaces for every document.
+2. Create Firestore service modules.
+3. Implement user registration.
+4. Create initial player profiles securely.
+5. Implement player-owned vehicle retrieval.
+6. Implement race history retrieval.
+7. Implement leaderboard queries.
+8. Implement transaction-safe reward processing.
+9. Add pagination.
+10. Create Firestore indexes.
+11. Create firestore.rules.
+12. Create Firebase Emulator tests.
+SECURITY:
+
+Players cannot directly change coins, XP, rankings, race results or rewards.
+
+Vehicle catalog and game configuration are server-managed.
+
+Use server timestamps.
+
+Use atomic transactions for economic operations.
+
+Never expose Firebase Admin credentials in frontend code.
+
+Test unauthorized read/write attempts.
+
+Generate complete implementation and deployment instructions.
+
+
+
+
+Phase 3 — Authentication & Backend API
+Implement the STREET RACING REST API using Node.js and TypeScript.
+
+Use a modular architecture.
+
+Create:
+
+GET /v1/health
+GET /v1/me
+PATCH /v1/me/profile
+GET /v1/vehicles
+GET /v1/garage
+POST /v1/garage/select
+POST /v1/garage/upgrade
+GET /v1/tracks
+POST /v1/matchmaking/join
+POST /v1/rooms
+POST /v1/rooms/join
+POST /v1/rooms/leave
+GET /v1/leaderboard
+GET /v1/races/history
+POST /v1/rewards/claim
+POST /v1/ads/prepare
+GET /v1/config
+
+Implement:
+- Firebase Admin token verification.
+- Authorization middleware.
+- Request validation.
+- Rate limiting.
+- Structured errors.
+- Request logging.
+- Idempotency keys for reward operations.
+- Firestore transactions.
+- Health checks.
+Create OpenAPI documentation.
+
+Add automated tests.
+
+The backend must never trust user-supplied UID, coin balance, race position or reward amount.
+
+Make the service deployable on Google Cloud Run.
+
+
+
+
+Phase 4 — Multiplayer Server
+Build the real multiplayer backend for STREET RACING.
+
+Technology: Node.js, TypeScript and Socket.IO.
+
+Requirements:
+- Firebase token authentication.
+- Authenticated WebSocket connections.
+- Quick matchmaking.
+- Private racing rooms.
+- Room codes.
+- 2–8 players per room.
+- Ready status.
+- Countdown.
+- Track selection.
+- Race state synchronization.
+- Vehicle input processing.
+- Checkpoint validation.
+- Finish-line validation.
+- Race completion.
+- Server-calculated rewards.
+- Reconnection.
+- Disconnect handling.
+Create modular components:
+
+MatchmakingService
+RoomManager
+RaceSimulation
+VehicleInputValidator
+CheckpointValidator
+RaceResultService
+RewardService
+SocketAuthentication
+
+Use sequence numbers to reject stale or replayed input.
+
+Use server-controlled timing.
+
+Do not trust client position or finish time.
+
+Implement room expiration and cleanup.
+
+For the first MVP, deploy a single multiplayer instance with clearly documented room-state limitations.
+
+Prepare a Redis-compatible adapter interface for future multi-instance scaling.
+
+Write integration tests for multiple simulated players.
+
+Do not claim that multiplayer is operational until two independent clients can complete a real online race.
+
+
+
+
+Phase 5 — 3D Racing & Mobile Optimization
+Implement the complete STREET RACING 3D gameplay system.
+
+Use Three.js, React Three Fiber and Rapier.
+
+Features:
+- Realistic vehicle physics.
+- Acceleration.
+- Braking.
+- Steering.
+- Suspension.
+- Drifting.
+- Collision detection.
+- Nitro.
+- Follow camera.
+- Race HUD.
+- Speedometer.
+- Gear indicator.
+- Checkpoints.
+- Lap counter.
+- Race timer.
+- AI opponents.
+- Pause and restart.
+Build four environments:
+1. City Night Circuit.
+2. Mountain Highway.
+3. Desert Circuit.
+4. Coastal Highway.
+Mobile optimization:
+- LOD.
+- Frustum culling.
+- Texture compression.
+- GLB model optimization.
+- Object pooling.
+- Adaptive quality.
+- Efficient rendering.
+- Memory management.
+Create keyboard, gamepad and touch controls.
+
+Use generic vehicle models until properly licensed real-world assets are available.
+
+The game must be genuinely playable, not a static visual demo.
+
+Test on mobile viewport sizes and document remaining performance issues.
+
+
+
+
+Phase 6 — Licensed Car Garage
+Implement the STREET RACING vehicle catalog and garage.
+
+Create a configurable vehicle data system with:
+
+vehicleId
+manufacturer
+model
+category
+year
+topSpeed
+acceleration
+handling
+braking
+weight
+assetUrl
+thumbnailUrl
+licenseStatus
+licenseReference
+
+Requirements:
+- 3D vehicle preview.
+- Vehicle selection.
+- Owned vehicle collection.
+- Vehicle upgrades.
+- Paint customization.
+- Wheel customization.
+- Performance statistics.
+- Unlocking system.
+Never assume that a vehicle is licensed merely because a logo or model file exists.
+
+Only publish licensed vehicle names, logos, designs and 3D assets after authorization is verified by the administrator.
+
+Support original placeholder vehicles.
+
+Vehicle upgrades must affect actual vehicle handling and performance.
+
+
+
+
+Phase 7 — Ads & Rewards
+Implement advertising monetization for STREET RACING.
+
+Android:
+
+Integrate Google AdMob using a proper native Android SDK implementation compatible with Capacitor.
+
+Implement:
+- Rewarded Ads.
+- Interstitial Ads.
+- Test Ad IDs.
+- Production Ad IDs.
+- User consent.
+- Ad frequency controls.
+- Server-side reward verification.
+Web:
+
+Build a separate web advertising adapter for an eligible approved advertising provider.
+
+Do not assume native AdMob functionality works in browsers.
+
+Reward processing:
+1. Create a server-side reward session.
+2. Attach a unique nonce and user identity.
+3. Verify AdMob SSV signatures for supported Android rewarded placements.
+4. Reject duplicate transaction IDs.
+5. Credit coins through a Firestore transaction.
+6. Record a transaction ledger entry.
+Never allow frontend code to directly add coins.
+
+Do not display ads during active racing.
+
+Use test ads during development.
+
+Keep the game playable if ads are unavailable.
+
+
+
+
+Phase 8 — Production Deployment
+Prepare STREET RACING for production deployment.
+
+WEB:
+- Vite production build.
+- Vercel configuration.
+- Responsive layout.
+- Environment variables.
+- Asset loading.
+- Error monitoring.
+BACKEND:
+- Dockerfiles.
+- Node.js production configuration.
+- Google Cloud Run deployment.
+- Health checks.
+- Request logging.
+- Secrets management.
+- WebSocket reconnect handling.
+- Autoscaling configuration.
+FIREBASE:
+- Production Firestore rules.
+- Database indexes.
+- Authentication configuration.
+- App Check.
+- Backup strategy.
+- Separate staging and production projects.
+ASSETS:
+- Cloudflare R2.
+- Secure upload.
+- Public asset delivery or signed URLs.
+- CORS configuration.
+- Asset versioning.
+ANDROID:
+- Capacitor Android project.
+- Android Studio configuration.
+- Landscape mode.
+- Touch controls.
+- AdMob test integration.
+- Signed AAB build instructions.
+TESTING:
+- Unit tests.
+- Integration tests.
+- Security tests.
+- Multiplayer load tests.
+- Mobile performance tests.
+- Network failure tests.
+- Database permission tests.
+Create complete deployment documentation.
+
+Never claim a successful deployment or passing test unless it has actually been completed and verified.
+
+
+
+
+১০. Final Testing & Load Testing
+Production release-এর আগে এই পরীক্ষাগুলো অবশ্যই করতে হবে।
+Test	Target
+Single-player race	১০০% functional
+Multiplayer room	৮ players
+Concurrent connections	৫০–১০০ initial target
+Vehicle physics	Stable
+Network reconnect	Functional
+Reward duplication	Zero accepted duplicates
+Unauthorized coin updates	Blocked
+Mobile gameplay	Smooth on target devices
+Web gameplay	Functional on supported browsers
+Server restart	Graceful recovery
+
+অতিরিক্ত Load Testing Prompt
+Create a load-testing suite for STREET RACING.
+
+Use a suitable WebSocket load-testing tool such as k6.
+
+Test scenarios:
+1. 10 simultaneous connections.
+2. 25 simultaneous connections.
+3. 50 simultaneous connections.
+4. 100 simultaneous connections.
+5. Multiple 8-player racing rooms.
+6. Reconnection after server restart.
+7. Matchmaking under load.
+8. Network latency and packet loss.
+9. Duplicate race result submissions.
+10. Invalid vehicle input submissions.
+Measure:
+- Active connections.
+- Connection success rate.
+- WebSocket latency.
+- Server CPU and memory.
+- Race update processing time.
+- Disconnect rate.
+- Firestore writes.
+- Error rate.
+Do not increase production traffic until the previous load level is stable.
+
+Generate a test report with actual measured results and identify bottlenecks.
+
+
+
+
+
+১১. Final Implementation Order
+এই ক্রমেই কাজ করবে। এতে Google AI Studio-এর তৈরি কোড একসঙ্গে জটিল হয়ে যাওয়ার ঝুঁকি কমবে।
+Street Racing Development Checklist
+Development progress
+0%
+
+
+
+0 of 10 completed
+[ ] Google AI Studio-তে project তৈরি
+[ ] Phase 1 — Project Foundation
+[ ] Phase 2 — Firebase Database & Security
+[ ] Phase 3 — REST API
+[ ] Phase 4 — Multiplayer Server
+[ ] Phase 5 — 3D Gameplay
+[ ] Phase 6 — Licensed Car Garage
+[ ] Phase 7 — Advertising
+[ ] Phase 8 — Production Deployment
+[ ] Load Testing & Final Release
+ Copy checklist
+১২. Official Documentation
+এই resources-গুলো project development-এর সময় কাজে লাগবে।
+- Firebase Firestore Documentation
+- Firebase App Check
+- Google Cloud Run
+- Cloud Run WebSocket Guide
+- Socket.IO Documentation
+- Three.js Documentation
+- Rapier Physics Documentation
+- Capacitor Documentation
+- AdMob Server-side Verification
+- Cloudflare R2 Documentation
+
+আমার চূড়ান্ত Technical Recommendation
+Recommended starting architecture
+Street Racing — Version 1
+- React + Three.js + Rapier
+- Firebase Authentication + Firestore
+- Cloud Run REST API
+- Single-instance Socket.IO server
+- Cloudflare R2 assets
+- Vercel Web deployment
+- Capacitor Android build
+- AdMob rewarded advertising
+- ৫০–১০০ concurrent connection load-test target
+পরবর্তীতে: Redis adapter, multi-instance game servers এবং আরও বড় player capacity।

@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
+    "module": "ESNext",
+    "types": ["vite/client", "node"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "allowJs": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@/*": ["./*"],
+      "@street-racing/shared-types": ["./packages/shared-types/src/index.ts"],
+      "@street-racing/game-config": ["./packages/game-config/src/index.ts"],
+      "@street-racing/physics": ["./packages/physics/src/index.ts"],
+      "@street-racing/vehicle-system": ["./packages/vehicle-system/src/index.ts"],
+      "@street-racing/game-engine": ["./packages/game-engine/src/index.ts"],
+      "@street-racing/game-ui": ["./packages/game-ui/src/index.tsx"]
+    },
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "exclude": ["dist", "apps/android"]
+}

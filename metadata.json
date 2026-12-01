@@ -1,0 +1,8 @@
+{
+  "name": "STREET RACING",
+  "description": "High-octane 3D street racing game with realistic vehicle physics, four detailed circuits, deep garage customization, AI career mode, and real-time online multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
