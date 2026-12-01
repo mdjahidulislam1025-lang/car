@@ -166,11 +166,23 @@ function getOrCreateGuestUid(): string {
 function loadInitialSettings(): GameSettings {
   const isTouchDevice =
     typeof window !== 'undefined' &&
-    ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    ('ontouchstart' in window ||
+      navigator.maxTouchPoints > 0 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
     if (raw) {
-      return JSON.parse(raw) as GameSettings;
+      const parsed = JSON.parse(raw) as Partial<GameSettings>;
+      return {
+        graphicsPreset: getRecommendedGraphicsPreset(),
+        controlScheme: 'standard',
+        steeringSensitivity: 1.0,
+        audioMuted: false,
+        showTouchControls: isTouchDevice,
+        tiltSteering: isTouchDevice,
+        cameraMode: 'chase',
+        ...parsed,
+      };
     }
   } catch {
     // ignore corrupt storage
@@ -181,6 +193,7 @@ function loadInitialSettings(): GameSettings {
     steeringSensitivity: 1.0,
     audioMuted: false,
     showTouchControls: isTouchDevice,
+    tiltSteering: isTouchDevice,
     cameraMode: 'chase',
   };
 }
@@ -662,6 +675,7 @@ export default function App() {
 
     engine.setAudioMuted(settings.audioMuted);
     engine.setSteeringSensitivity(settings.steeringSensitivity);
+    engine.setTiltSteeringEnabled(settings.tiltSteering);
     engine.setCameraMode(settings.cameraMode);
     engineRef.current = engine;
 
@@ -702,6 +716,12 @@ export default function App() {
         if (patch.steeringSensitivity !== undefined) {
           engine.setSteeringSensitivity(patch.steeringSensitivity);
         }
+        if (patch.tiltSteering !== undefined) {
+          engine.setTiltSteeringEnabled(patch.tiltSteering);
+          if (patch.tiltSteering) {
+            void engine.requestDeviceMotionPermission();
+          }
+        }
         if (patch.cameraMode) {
           engine.setCameraMode(patch.cameraMode);
           setCameraMode(patch.cameraMode);
@@ -725,6 +745,9 @@ export default function App() {
     }) => {
       const engine = engineRef.current;
       if (!engine) return;
+      if (settings.tiltSteering) {
+        void engine.requestDeviceMotionPermission();
+      }
 
       setActiveRaceConfig(params);
       setRaceResult(null);
@@ -767,7 +790,7 @@ export default function App() {
       });
       setScreen('racing');
     },
-    [ghostsByTrack, selectedVehicleRecord],
+    [ghostsByTrack, selectedVehicleRecord, settings.tiltSteering],
   );
 
   // Instant Seamless 4-City Open World Free Roam / Police Chase Launch
@@ -781,6 +804,9 @@ export default function App() {
     }) => {
       const engine = engineRef.current;
       if (!engine) return;
+      if (settings.tiltSteering) {
+        void engine.requestDeviceMotionPermission();
+      }
       const carRecord =
         garageRef.current.find((v) => v.selected) ?? garageRef.current[0];
       const weather = params?.weather ?? openWorldWeather;
@@ -825,7 +851,7 @@ export default function App() {
       });
       setScreen('racing');
     },
-    [openWorldAutoTime, openWorldWeather],
+    [openWorldAutoTime, openWorldWeather, settings.tiltSteering],
   );
 
   // Initialize / Connect Multiplayer Socket.IO client when entering Multiplayer screen
@@ -1405,9 +1431,9 @@ export default function App() {
   const levelState = computeLevelState(profile.xp);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#070a12] text-white select-none">
+    <div className="relative h-dvh w-screen overflow-hidden bg-[#070a12] text-white select-none">
       {/* Persistent Three.js + Rapier WebGL Viewport */}
-      <div ref={canvasMountRef} className="fixed inset-0 h-screen w-screen" />
+      <div ref={canvasMountRef} className="fixed inset-0 h-dvh w-screen" />
 
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
@@ -1435,17 +1461,18 @@ export default function App() {
 
       {/* MAIN MENU OVERLAY (Over Live 3D Sports Car Showcase) */}
       {screen === 'menu' && (
-        <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
+        <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:p-6">
           {/* Top Bar: Brand Identity + Live Driver Status */}
-          <div className="pointer-events-auto flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-center gap-3.5 rounded-2xl border border-cyan-500/25 bg-[#080c15]/92 px-5 py-3 shadow-2xl backdrop-blur-md">
+          <div className="pointer-events-auto flex flex-wrap items-start justify-between gap-2.5 sm:gap-4">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-cyan-500/25 bg-[#080c15]/92 px-3.5 py-2 shadow-2xl backdrop-blur-md sm:gap-3.5 sm:px-5 sm:py-3">
               <svg
-                width="38"
-                height="38"
+                width="34"
+                height="34"
                 viewBox="0 0 40 40"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
                 aria-hidden="true"
+                className="h-7 w-7 shrink-0 sm:h-[38px] sm:w-[38px]"
               >
                 <path d="M4 28L12 10H36L28 28H4Z" fill="#06B6D4" />
                 <path d="M11 23L16 14H29L24 23H11Z" fill="#070A12" />
@@ -1457,28 +1484,28 @@ export default function App() {
                 />
               </svg>
               <div>
-                <div className="font-display text-2xl font-bold tracking-[0.16em] text-white sm:text-3xl">
+                <div className="font-display text-lg font-bold tracking-[0.14em] text-white sm:text-3xl sm:tracking-[0.16em]">
                   STREET <span className="text-cyan-400">RACING</span>
                 </div>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.26em] text-orange-400">
-                  Apex Open World Championship · Season 01
+                <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-orange-400 sm:text-[10px] sm:tracking-[0.26em]">
+                  Apex Open World · Season 01
                 </div>
               </div>
             </div>
 
             {/* Player Telemetry Strip */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setScreen('profile')}
-                className="flex items-center gap-3 rounded-xl border border-white/15 bg-[#080c15]/92 px-4 py-2.5 text-left backdrop-blur-md hover:border-cyan-500/60"
+                className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#080c15]/92 px-3 py-2 text-left backdrop-blur-md hover:border-cyan-500/60 sm:gap-3 sm:px-4 sm:py-2.5"
               >
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/20 text-cyan-400">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/20 text-cyan-400 sm:h-9 sm:w-9">
                   <UserIcon className="h-4 w-4" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-bold text-white">
-                    <span>{profile.username}</span>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-white sm:gap-2">
+                    <span className="max-w-[90px] truncate sm:max-w-none">{profile.username}</span>
                     <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-cyan-300">
                       LV.{levelState.level}
                     </span>
@@ -1489,7 +1516,7 @@ export default function App() {
                     )}
                   </div>
                   <div className="mt-1 flex items-center gap-2">
-                    <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-800 sm:w-20">
                       <div
                         className="h-full bg-gradient-to-r from-cyan-500 to-orange-500"
                         style={{ width: `${levelState.progressPercent}%` }}
@@ -1505,12 +1532,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setScreen('store')}
-                className="rounded-xl border border-orange-500/35 bg-[#080c15]/92 px-4 py-2 text-left backdrop-blur-md hover:border-orange-400"
+                className="rounded-xl border border-orange-500/35 bg-[#080c15]/92 px-3 py-1.5 text-left backdrop-blur-md hover:border-orange-400 sm:px-4 sm:py-2"
               >
                 <div className="text-[9px] font-bold uppercase tracking-widest text-orange-300">
                   Credits · Store
                 </div>
-                <div className="font-mono-num text-base font-bold text-orange-400">
+                <div className="font-mono-num text-sm font-bold text-orange-400 sm:text-base">
                   {profile.coins.toLocaleString()} CR
                 </div>
               </button>
@@ -1534,7 +1561,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setScreen('settings')}
-                className="rounded-xl border border-white/15 bg-[#080c15]/92 p-3 text-slate-300 backdrop-blur-md hover:border-cyan-500/60 hover:text-white"
+                className="rounded-xl border border-white/15 bg-[#080c15]/92 p-2.5 text-slate-300 backdrop-blur-md hover:border-cyan-500/60 hover:text-white sm:p-3"
                 title="Settings & Controls"
               >
                 <Settings className="h-4 w-4" />
@@ -1543,7 +1570,7 @@ export default function App() {
           </div>
 
           {/* Center-Right Featured Sponsored Event Card (Unobstructed 3D Centerpiece) */}
-          <div className="pointer-events-auto my-auto flex flex-col items-end justify-center">
+          <div className="pointer-events-auto my-auto hidden flex-col items-end justify-center sm:flex">
             <button
               type="button"
               onClick={() => setScreen('events')}
@@ -1566,10 +1593,10 @@ export default function App() {
           </div>
 
           {/* Bottom Command Deck */}
-          <div className="pointer-events-auto flex flex-col gap-2.5 rounded-2xl border border-cyan-500/20 bg-[#080c15]/94 p-3.5 shadow-2xl backdrop-blur-md">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="pointer-events-auto flex max-h-[42dvh] flex-col gap-2 overflow-y-auto carbon-scroll rounded-2xl border border-cyan-500/20 bg-[#080c15]/94 p-2.5 shadow-2xl backdrop-blur-md sm:max-h-none sm:gap-2.5 sm:overflow-visible sm:p-3.5">
+            <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-2.5">
               {/* Primary Action Row */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 overflow-x-auto carbon-scroll-x pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
                 {lastSession && (
                   <button
                     type="button"
@@ -1657,7 +1684,7 @@ export default function App() {
               </div>
 
               {/* Secondary Mode & Paddock Row */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 overflow-x-auto carbon-scroll-x pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
                 <button
                   type="button"
                   onClick={() => setScreen('single_player')}
@@ -2075,6 +2102,7 @@ export default function App() {
           dhakaZoneId={activeRaceConfig.dhakaZoneId}
           cameraMode={cameraMode}
           showTouchControls={settings.showTouchControls}
+          tiltSteering={settings.tiltSteering}
           controlScheme={settings.controlScheme}
           onPause={() => {
             const nextPaused = telemetry.status !== 'paused';
@@ -2089,6 +2117,18 @@ export default function App() {
             setCameraMode(mode);
           }}
           onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
+          onToggleTouchControls={() =>
+            handleUpdateSettings({ showTouchControls: !settings.showTouchControls })
+          }
+          onToggleTiltSteering={() => {
+            const nextVal = !settings.tiltSteering;
+            handleUpdateSettings({ tiltSteering: nextVal });
+            showToast(nextVal ? 'Tilt Steering Enabled' : 'Tilt Steering Disabled');
+          }}
+          onCalibrateTilt={() => {
+            engineRef.current?.calibrateTiltZero();
+            showToast('Tilt Steering Centered');
+          }}
           onRestart={() =>
             activeRaceConfig.mode === 'open_world' || activeRaceConfig.mode === 'police_chase'
               ? launchOpenWorld({

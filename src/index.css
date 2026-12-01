@@ -11,14 +11,19 @@
   body,
   #root {
     width: 100%;
-    height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: #070a12;
     color: #f8fafc;
     font-family: var(--font-sans);
     touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -31,18 +36,32 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom sleek carbon scrollbars inside modal panels */
-.carbon-scroll::-webkit-scrollbar {
+/* Smooth vertical & horizontal touch scrolling inside modal/garage panels */
+.carbon-scroll {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.carbon-scroll-x {
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+.carbon-scroll::-webkit-scrollbar,
+.carbon-scroll-x::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-.carbon-scroll::-webkit-scrollbar-track {
+.carbon-scroll::-webkit-scrollbar-track,
+.carbon-scroll-x::-webkit-scrollbar-track {
   background: rgba(8, 12, 21, 0.85);
 }
-.carbon-scroll::-webkit-scrollbar-thumb {
+.carbon-scroll::-webkit-scrollbar-thumb,
+.carbon-scroll-x::-webkit-scrollbar-thumb {
   background: rgba(6, 182, 212, 0.55);
   border-radius: 3px;
 }
-.carbon-scroll::-webkit-scrollbar-thumb:hover {
+.carbon-scroll::-webkit-scrollbar-thumb:hover,
+.carbon-scroll-x::-webkit-scrollbar-thumb:hover {
   background: rgba(249, 115, 22, 0.85);
 }

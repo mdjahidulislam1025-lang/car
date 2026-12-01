@@ -247,6 +247,7 @@ export interface GameSettings {
   steeringSensitivity: number; // 0.5 - 2.0
   audioMuted: boolean;
   showTouchControls: boolean;
+  tiltSteering: boolean;
   cameraMode: CameraViewMode;
 }
 

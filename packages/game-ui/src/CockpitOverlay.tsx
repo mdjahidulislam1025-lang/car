@@ -305,9 +305,9 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
           </div>
 
           {/* RIGHT DRIVER STATION: Low-Mounted Digital Cluster + Lowered Steering Wheel */}
-          <div className="relative z-10 mx-auto flex w-full max-w-[290px] flex-col items-center sm:mx-0 sm:w-[46%] md:max-w-[320px]">
+          <div className="relative z-10 mx-auto flex w-full max-w-[230px] flex-col items-center sm:mx-0 sm:w-[46%] sm:max-w-[320px]">
             {/* Compact Digital Instrument Cluster (Tucked Inside Steering Wheel Opening) */}
-            <div className="relative z-10 -mb-8 w-[84%] rounded-t-[18px] rounded-b-lg border border-[#24304a] bg-[#070a12]/88 px-3 py-1 shadow-[0_0_20px_rgba(37,99,235,0.2)] sm:-mb-9 sm:px-3.5 sm:py-1.5">
+            <div className="relative z-10 -mb-6 w-[86%] rounded-t-[16px] rounded-b-lg border border-[#24304a] bg-[#070a12]/88 px-2.5 py-1 shadow-[0_0_20px_rgba(37,99,235,0.2)] sm:-mb-9 sm:w-[84%] sm:rounded-t-[18px] sm:px-3.5 sm:py-1.5">
               {/* Top SR Sport Header */}
               <div className="mb-0.5 flex items-center justify-between text-[8px] font-semibold text-slate-400">
                 <span className="font-mono-num tabular-nums">{clockStr}</span>
@@ -322,7 +322,7 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
               {/* Hexagonal Gauges + Digital Speedometer */}
               <div className="flex items-center justify-between gap-1">
                 <div className="flex flex-col items-center">
-                  <svg viewBox="0 0 64 68" className="h-7 w-7 sm:h-8 sm:w-8">
+                  <svg viewBox="0 0 64 68" className="h-6 w-6 sm:h-8 sm:w-8">
                     <path
                       d="M 48 8 L 16 20 L 12 46 L 44 60"
                       fill="none"
@@ -349,20 +349,20 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
 
                 <div className="flex items-center gap-1.5 text-center">
                   <div>
-                    <div className="font-display font-mono-num text-xl font-bold leading-none text-white sm:text-2xl">
+                    <div className="font-display font-mono-num text-lg font-bold leading-none text-white sm:text-2xl">
                       {telemetry.speedKmh}
                     </div>
                     <div className="text-[7px] font-semibold uppercase tracking-widest text-slate-400">
                       km/h
                     </div>
                   </div>
-                  <div className="flex h-6 w-6 items-center justify-center rounded border border-orange-500/45 bg-orange-950/35 font-display text-xs font-bold text-orange-300 sm:h-7 sm:w-7 sm:text-sm">
+                  <div className="flex h-5 w-5 items-center justify-center rounded border border-orange-500/45 bg-orange-950/35 font-display text-[11px] font-bold text-orange-300 sm:h-7 sm:w-7 sm:text-sm">
                     {gearLabel}
                   </div>
                 </div>
 
                 <div className="flex flex-col items-center">
-                  <svg viewBox="0 0 64 68" className="h-7 w-7 sm:h-8 sm:w-8">
+                  <svg viewBox="0 0 64 68" className="h-6 w-6 sm:h-8 sm:w-8">
                     <path
                       d="M 16 8 L 48 20 L 52 46 L 20 60"
                       fill="none"
@@ -391,7 +391,7 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
 
             {/* Live-Rotating Sports Steering Wheel + Driver Hands (Low at Bottom Edge) */}
             <div
-              className="relative z-20 -mb-10 h-32 w-48 transition-transform duration-75 ease-out will-change-transform sm:-mb-12 sm:h-36 sm:w-56"
+              className="relative z-20 -mb-7 h-24 w-36 transition-transform duration-75 ease-out will-change-transform sm:-mb-12 sm:h-36 sm:w-56"
               style={{ transform: `rotate(${wheelDeg}deg)` }}
             >
               <svg viewBox="0 0 360 270" className="h-full w-full drop-shadow-[0_12px_24px_rgba(0,0,0,0.85)]">

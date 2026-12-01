@@ -33,11 +33,15 @@ interface RacingHudProps {
   dhakaZoneId?: DhakaZoneId;
   cameraMode: CameraViewMode;
   showTouchControls: boolean;
+  tiltSteering?: boolean;
   controlScheme: ControlScheme;
   onPause: () => void;
   onCycleCamera: () => void;
   onSetCameraMode?: (mode: CameraViewMode) => void;
   onToggleHeadlights?: () => void;
+  onToggleTouchControls?: () => void;
+  onToggleTiltSteering?: () => void;
+  onCalibrateTilt?: () => void;
   onRestart: () => void;
   onExitToMenu: () => void;
   onOpenWorldMap?: () => void;
@@ -69,11 +73,15 @@ export const RacingHud: React.FC<RacingHudProps> = ({
   dhakaZoneId,
   cameraMode,
   showTouchControls,
+  tiltSteering = false,
   controlScheme,
   onPause,
   onCycleCamera,
   onSetCameraMode,
   onToggleHeadlights,
+  onToggleTouchControls,
+  onToggleTiltSteering,
+  onCalibrateTilt,
   onRestart,
   onExitToMenu,
   onOpenWorldMap,
@@ -209,6 +217,35 @@ export const RacingHud: React.FC<RacingHudProps> = ({
   const headlightsOn = telemetry.headlightsOn ?? true;
   const leftHanded = controlScheme === 'left_handed';
 
+  const holdButtonProps = (
+    onStart: () => void,
+    onEnd: () => void,
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported pointer capture
+      }
+      onStart();
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      onEnd();
+    },
+    onPointerCancel: () => onEnd(),
+    onLostPointerCapture: () => onEnd(),
+    onContextMenu: (e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault(),
+  });
+
   return (
     <>
       {isCockpit && (
@@ -223,9 +260,9 @@ export const RacingHud: React.FC<RacingHudProps> = ({
         <div className="pointer-events-none fixed inset-0 z-10 bg-cyan-100/20" />
       )}
 
-      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5">
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 pt-[max(0.6rem,env(safe-area-inset-top))] pb-[max(0.6rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:p-5">
         {/* TOP BAR */}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2 sm:gap-3">
           {ow ? (
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="rounded-lg border border-cyan-500/30 bg-[#070a12]/90 px-3.5 py-2">
@@ -410,7 +447,7 @@ export const RacingHud: React.FC<RacingHudProps> = ({
                       ? onSetCameraMode(isCockpit ? 'chase' : 'cockpit')
                       : onCycleCamera()
                   }
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${
+                  className={`flex h-9 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap sm:h-10 sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                     isCockpit
                       ? 'border-cyan-400 bg-cyan-500 text-slate-950 shadow-lg'
                       : 'border-white/20 bg-[#070a12]/90 text-slate-200 hover:border-cyan-400'
@@ -418,7 +455,12 @@ export const RacingHud: React.FC<RacingHudProps> = ({
                   title="Toggle First-Person Driver Cockpit View"
                 >
                   <Gauge className="h-3.5 w-3.5 shrink-0" />
-                  <span>{isCockpit ? 'Exit Driver' : 'Driver View'}</span>
+                  <span className="hidden xs:inline sm:inline">
+                    {isCockpit ? 'Exit Driver' : 'Driver View'}
+                  </span>
+                  <span className="xs:hidden sm:hidden">
+                    {isCockpit ? 'Exit' : 'Driver'}
+                  </span>
                 </button>
 
                 <button
@@ -527,34 +569,82 @@ export const RacingHud: React.FC<RacingHudProps> = ({
           )}
         </div>
 
-        {/* BOTTOM ROW: Touch Controls + Speedometer Cluster */}
-        <div className="flex items-end justify-between gap-3">
+        {/* MOBILE COMPACT TELEMETRY BAR (shown above touch pedals on narrow screens) */}
+        {showTouchControls && !isCockpit && (
+          <div className="mx-auto mb-1 flex items-center gap-3 rounded-xl border border-cyan-500/30 bg-[#070a12]/90 px-3.5 py-1.5 md:hidden">
+            <span className="font-display font-mono-num text-xl font-bold text-white">
+              {telemetry.speedKmh}{' '}
+              <span className="text-[10px] font-normal text-slate-400">KM/H</span>
+            </span>
+            <span className="rounded border border-orange-500/45 bg-orange-950/40 px-2 py-0.5 font-display text-xs font-bold text-orange-400">
+              {gearLabel}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-bold uppercase text-cyan-400">NOS</span>
+              <div className="h-2 w-12 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-cyan-400"
+                  style={{ width: `${telemetry.nitro}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* BOTTOM ROW: Multi-Touch Controls + Speedometer Cluster */}
+        <div className="flex items-end justify-between gap-2 sm:gap-3">
           {showTouchControls ? (
             <div
-              className={`pointer-events-auto flex items-end gap-2 ${
-                leftHanded ? 'order-3' : 'order-1'
+              className={`pointer-events-auto flex touch-none select-none flex-col gap-1.5 ${
+                leftHanded ? 'order-3 items-end' : 'order-1 items-start'
               }`}
             >
-              <button
-                type="button"
-                onPointerDown={() => onTouchInput({ steering: 1 })}
-                onPointerUp={() => onTouchInput({ steering: 0 })}
-                onPointerCancel={() => onTouchInput({ steering: 0 })}
-                onPointerLeave={() => onTouchInput({ steering: 0 })}
-                className="flex h-16 w-16 items-center justify-center rounded-xl border border-white/25 bg-[#070a12]/85 font-display text-xl font-bold text-white active:border-cyan-400 active:bg-cyan-500/40"
-              >
-                ◀
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => onTouchInput({ steering: -1 })}
-                onPointerUp={() => onTouchInput({ steering: 0 })}
-                onPointerCancel={() => onTouchInput({ steering: 0 })}
-                onPointerLeave={() => onTouchInput({ steering: 0 })}
-                className="flex h-16 w-16 items-center justify-center rounded-xl border border-white/25 bg-[#070a12]/85 font-display text-xl font-bold text-white active:border-cyan-400 active:bg-cyan-500/40"
-              >
-                ▶
-              </button>
+              {tiltSteering && (
+                <div className="flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-[#070a12]/88 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+                  <span>Tilt</span>
+                  <div className="relative h-1.5 w-14 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="absolute top-0 h-full w-2.5 -translate-x-1/2 rounded-full bg-cyan-400 transition-all duration-75"
+                      style={{
+                        left: `${Math.max(10, Math.min(90, 50 - ((telemetry.steerAngle ?? 0) / 0.56) * 40))}%`,
+                      }}
+                    />
+                  </div>
+                  {onCalibrateTilt && (
+                    <button
+                      type="button"
+                      onClick={onCalibrateTilt}
+                      className="rounded bg-white/10 px-1.5 py-0.5 text-[8px] text-white hover:bg-cyan-500 hover:text-slate-950"
+                    >
+                      Zero
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="flex items-end gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  {...holdButtonProps(
+                    () => onTouchInput({ steering: 1 }),
+                    () => onTouchInput({ steering: 0 }),
+                  )}
+                  className="flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/30 bg-[#070a12]/85 font-display text-2xl font-bold text-white active:scale-95 active:border-cyan-400 active:bg-cyan-500/40 sm:h-18 sm:w-18"
+                  aria-label="Steer Left"
+                >
+                  ◀
+                </button>
+                <button
+                  type="button"
+                  {...holdButtonProps(
+                    () => onTouchInput({ steering: -1 }),
+                    () => onTouchInput({ steering: 0 }),
+                  )}
+                  className="flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/30 bg-[#070a12]/85 font-display text-2xl font-bold text-white active:scale-95 active:border-cyan-400 active:bg-cyan-500/40 sm:h-18 sm:w-18"
+                  aria-label="Steer Right"
+                >
+                  ▶
+                </button>
+              </div>
             </div>
           ) : !isCockpit ? (
             <div className="hidden rounded-lg border border-white/10 bg-[#070a12]/85 px-3 py-1.5 text-[11px] font-medium tracking-wider text-slate-400 sm:block">
@@ -568,9 +658,9 @@ export const RacingHud: React.FC<RacingHudProps> = ({
 
           {!isCockpit && (
             <div
-              className={`flex items-end gap-3 rounded-xl border border-cyan-500/25 bg-[#070a12]/92 px-4 py-3 ${
-                leftHanded && showTouchControls ? 'order-2' : 'order-2'
-              }`}
+              className={`items-end gap-3 rounded-xl border border-cyan-500/25 bg-[#070a12]/92 px-4 py-3 ${
+                showTouchControls ? 'hidden md:flex' : 'flex'
+              } ${leftHanded && showTouchControls ? 'order-2' : 'order-2'}`}
             >
               {/* Nitro Gauge */}
               <div className="flex flex-col items-center gap-1">
@@ -638,49 +728,49 @@ export const RacingHud: React.FC<RacingHudProps> = ({
 
           {showTouchControls && (
             <div
-              className={`pointer-events-auto flex items-end gap-2 ${
+              className={`pointer-events-auto flex touch-none select-none items-end gap-1.5 sm:gap-2 ${
                 leftHanded ? 'order-1' : 'order-3'
               }`}
             >
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5 sm:gap-2">
                 <button
                   type="button"
-                  onPointerDown={() => onTouchInput({ nitro: true })}
-                  onPointerUp={() => onTouchInput({ nitro: false })}
-                  onPointerCancel={() => onTouchInput({ nitro: false })}
-                  onPointerLeave={() => onTouchInput({ nitro: false })}
-                  className="flex h-11 w-16 items-center justify-center rounded-lg border border-cyan-400/50 bg-cyan-950/90 text-xs font-bold uppercase tracking-wider text-cyan-300 active:bg-cyan-500 active:text-slate-950"
+                  {...holdButtonProps(
+                    () => onTouchInput({ nitro: true }),
+                    () => onTouchInput({ nitro: false }),
+                  )}
+                  className="flex h-11 w-14 touch-none select-none items-center justify-center rounded-xl border border-cyan-400/55 bg-cyan-950/90 text-[11px] font-bold uppercase tracking-wider text-cyan-300 active:scale-95 active:bg-cyan-500 active:text-slate-950 sm:w-16 sm:text-xs"
                 >
                   NOS
                 </button>
                 <button
                   type="button"
-                  onPointerDown={() => onTouchInput({ handbrake: true })}
-                  onPointerUp={() => onTouchInput({ handbrake: false })}
-                  onPointerCancel={() => onTouchInput({ handbrake: false })}
-                  onPointerLeave={() => onTouchInput({ handbrake: false })}
-                  className="flex h-11 w-16 items-center justify-center rounded-lg border border-orange-400/40 bg-orange-950/85 text-[11px] font-bold uppercase tracking-wider text-orange-300 active:bg-orange-500 active:text-slate-950"
+                  {...holdButtonProps(
+                    () => onTouchInput({ handbrake: true }),
+                    () => onTouchInput({ handbrake: false }),
+                  )}
+                  className="flex h-11 w-14 touch-none select-none items-center justify-center rounded-xl border border-orange-400/45 bg-orange-950/85 text-[10px] font-bold uppercase tracking-wider text-orange-300 active:scale-95 active:bg-orange-500 active:text-slate-950 sm:w-16 sm:text-[11px]"
                 >
                   DRIFT
                 </button>
               </div>
               <button
                 type="button"
-                onPointerDown={() => onTouchInput({ brake: 1 })}
-                onPointerUp={() => onTouchInput({ brake: 0 })}
-                onPointerCancel={() => onTouchInput({ brake: 0 })}
-                onPointerLeave={() => onTouchInput({ brake: 0 })}
-                className="flex h-20 w-14 items-center justify-center rounded-xl border border-orange-500/50 bg-orange-950/85 text-xs font-bold uppercase text-orange-300 active:bg-orange-500 active:text-slate-950"
+                {...holdButtonProps(
+                  () => onTouchInput({ brake: 1 }),
+                  () => onTouchInput({ brake: 0 }),
+                )}
+                className="flex h-20 w-13 touch-none select-none items-center justify-center rounded-2xl border border-orange-500/55 bg-orange-950/85 text-xs font-bold uppercase text-orange-300 active:scale-95 active:bg-orange-500 active:text-slate-950 sm:h-22 sm:w-15"
               >
                 BRK
               </button>
               <button
                 type="button"
-                onPointerDown={() => onTouchInput({ throttle: 1 })}
-                onPointerUp={() => onTouchInput({ throttle: 0 })}
-                onPointerCancel={() => onTouchInput({ throttle: 0 })}
-                onPointerLeave={() => onTouchInput({ throttle: 0 })}
-                className="flex h-24 w-16 items-center justify-center rounded-xl border border-emerald-400/60 bg-emerald-950/85 text-xs font-bold uppercase text-emerald-300 active:bg-emerald-600 active:text-white"
+                {...holdButtonProps(
+                  () => onTouchInput({ throttle: 1 }),
+                  () => onTouchInput({ throttle: 0 }),
+                )}
+                className="flex h-24 w-16 touch-none select-none items-center justify-center rounded-2xl border border-emerald-400/65 bg-emerald-950/85 text-xs font-bold uppercase text-emerald-300 active:scale-95 active:bg-emerald-600 active:text-white sm:h-26 sm:w-18"
               >
                 GAS
               </button>
@@ -708,6 +798,41 @@ export const RacingHud: React.FC<RacingHudProps> = ({
                 >
                   Resume Driving
                 </button>
+                {onToggleTouchControls && (
+                  <button
+                    type="button"
+                    onClick={onToggleTouchControls}
+                    className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-[#121826] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-white hover:border-cyan-400/50"
+                  >
+                    <span>On-Screen Touch Pedals</span>
+                    <span className={showTouchControls ? 'text-emerald-400' : 'text-slate-400'}>
+                      {showTouchControls ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+                {onToggleTiltSteering && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onToggleTiltSteering}
+                      className="flex flex-1 items-center justify-between rounded-xl border border-white/15 bg-[#121826] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-white hover:border-cyan-400/50"
+                    >
+                      <span>Tilt Steering (Gyro)</span>
+                      <span className={tiltSteering ? 'text-emerald-400' : 'text-slate-400'}>
+                        {tiltSteering ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    {tiltSteering && onCalibrateTilt && (
+                      <button
+                        type="button"
+                        onClick={onCalibrateTilt}
+                        className="rounded-xl border border-cyan-500/40 bg-cyan-950/50 px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-300 hover:bg-cyan-500/20"
+                      >
+                        Center
+                      </button>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={onRestart}

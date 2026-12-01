@@ -130,7 +130,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
   const sellRefund = Math.round(catalogCar.priceCoins * 0.6);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:p-6">
       {/* Top Bar */}
       <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -223,7 +223,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
       )}
 
       {/* Bottom Compact AAA Garage Dock */}
-      <div className="pointer-events-auto mx-auto w-full max-w-6xl rounded-2xl border border-white/15 bg-[#080c15]/95 p-4 shadow-2xl">
+      <div className="pointer-events-auto carbon-scroll mx-auto max-h-[52dvh] w-full max-w-6xl overflow-y-auto rounded-2xl border border-white/15 bg-[#080c15]/95 p-3 shadow-2xl sm:max-h-none sm:p-4">
         {/* Spec Bar + Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
           <div className="flex flex-wrap gap-1.5">
@@ -363,7 +363,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
         {/* Tab 1: Collection */}
         {tab === 'collection' && (
           <div className="mt-3 space-y-2.5">
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            <div className="carbon-scroll-x flex gap-1.5 overflow-x-auto pb-1">
               {CATEGORIES.map((cat) => (
                 <button
                   key={cat}
@@ -379,7 +379,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                 </button>
               ))}
             </div>
-            <div className="carbon-scroll flex gap-2.5 overflow-x-auto pb-1">
+            <div className="carbon-scroll-x flex gap-2.5 overflow-x-auto pb-1">
               {filteredCatalog.map((car) => {
                 const owned = garage.find((g) => g.vehicleId === car.vehicleId);
                 const isPreview = car.vehicleId === previewVehicleId;

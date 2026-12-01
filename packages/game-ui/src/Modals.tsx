@@ -1514,7 +1514,7 @@ export const ProfileSettingsModal: React.FC<{
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <button
                   type="button"
                   onClick={() =>
@@ -1522,9 +1522,19 @@ export const ProfileSettingsModal: React.FC<{
                   }
                   className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs font-semibold text-white"
                 >
-                  <span>On-Screen Touch Pedals</span>
+                  <span>On-Screen Pedals</span>
                   <span className={settings.showTouchControls ? 'text-emerald-400' : 'text-slate-400'}>
                     {settings.showTouchControls ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ tiltSteering: !settings.tiltSteering })}
+                  className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs font-semibold text-white"
+                >
+                  <span>Tilt Steering (Gyro)</span>
+                  <span className={settings.tiltSteering ? 'text-emerald-400' : 'text-slate-400'}>
+                    {settings.tiltSteering ? 'ON' : 'OFF'}
                   </span>
                 </button>
                 <button

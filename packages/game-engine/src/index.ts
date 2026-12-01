@@ -258,6 +258,19 @@ export class StreetRacingEngine {
     handbrake: false,
     nitro: false,
   };
+  private tiltSteeringEnabled = false;
+  private tiltSteerInput = 0;
+  private tiltRollNorm = 0;
+  private tiltPitchNorm = 0;
+  private tiltZeroRollDeg = 0;
+  private tiltZeroPitchDeg: number | null = null;
+  private latestRawRollDeg = 0;
+  private latestRawPitchDeg = 0;
+  private motionBounce = 0;
+  private motionBounceVel = 0;
+  private lastAccelMag = 9.81;
+  private hasOrientationEvent = false;
+  private motionListenersBound = false;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks, initialPreset?: GraphicsPreset) {
     this.container = container;
@@ -603,6 +616,46 @@ export class StreetRacingEngine {
 
   public setTouchControls(controls: Partial<typeof this.touchControls>): void {
     Object.assign(this.touchControls, controls);
+  }
+
+  public setTiltSteeringEnabled(enabled: boolean): void {
+    this.tiltSteeringEnabled = enabled;
+    if (!enabled) {
+      this.tiltSteerInput = 0;
+    }
+  }
+
+  public calibrateTiltZero(): void {
+    this.tiltZeroRollDeg = clamp(this.latestRawRollDeg, -25, 25);
+    this.tiltZeroPitchDeg = this.latestRawPitchDeg;
+    this.tiltSteerInput = 0;
+  }
+
+  public async requestDeviceMotionPermission(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    let granted = true;
+    try {
+      const OrientationCtor = window.DeviceOrientationEvent as
+        | (typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> })
+        | undefined;
+      if (OrientationCtor && typeof OrientationCtor.requestPermission === 'function') {
+        const res = await OrientationCtor.requestPermission();
+        if (res !== 'granted') granted = false;
+      }
+      const MotionCtor = window.DeviceMotionEvent as
+        | (typeof DeviceMotionEvent & { requestPermission?: () => Promise<'granted' | 'denied'> })
+        | undefined;
+      if (MotionCtor && typeof MotionCtor.requestPermission === 'function') {
+        const res = await MotionCtor.requestPermission();
+        if (res !== 'granted') granted = false;
+      }
+    } catch {
+      // Browsers without requestPermission or non-gesture calls continue with standard listeners
+    }
+    if (granted && !this.motionListenersBound) {
+      this.attachMotionListeners();
+    }
+    return granted;
   }
 
   public showShowcase(
@@ -1349,6 +1402,10 @@ export class StreetRacingEngine {
       if (gp.buttons[1]?.pressed || gp.buttons[2]?.pressed) nitro = true;
     }
 
+    if (this.tiltSteeringEnabled && Math.abs(steering) < 0.01) {
+      steering = this.tiltSteerInput;
+    }
+
     return {
       sequence: ++this.inputSeq,
       throttle: clamp(throttle, 0, 1),
@@ -1422,19 +1479,50 @@ export class StreetRacingEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  private updateMotionSpring(dt: number): void {
+    const stiffness = 110;
+    const damping = 11;
+    const accel = -stiffness * this.motionBounce - damping * this.motionBounceVel;
+    this.motionBounceVel += accel * dt;
+    this.motionBounce = clamp(this.motionBounce + this.motionBounceVel * dt, -0.35, 0.35);
+  }
+
   private updateShowcase(dt: number): void {
+    this.updateMotionSpring(dt);
     if (!this.showcaseInteractive) {
       this.showcaseTargetYaw += dt * 0.14;
     }
     this.showcaseYaw = damp(this.showcaseYaw, this.showcaseTargetYaw, 8, dt);
     this.showcasePitch = damp(this.showcasePitch, this.showcaseTargetPitch, 8, dt);
 
-    const cx = Math.sin(this.showcaseYaw) * Math.cos(this.showcasePitch) * this.showcaseDist;
-    const cy = Math.sin(this.showcasePitch) * this.showcaseDist + 0.62;
-    const cz = Math.cos(this.showcaseYaw) * Math.cos(this.showcasePitch) * this.showcaseDist;
+    const motionYaw = this.showcaseYaw + this.tiltRollNorm * 0.16;
+    const motionPitch = clamp(this.showcasePitch + this.tiltPitchNorm * 0.08, 0.06, 0.72);
+
+    const cx = Math.sin(motionYaw) * Math.cos(motionPitch) * this.showcaseDist;
+    const cy = Math.sin(motionPitch) * this.showcaseDist + 0.62;
+    const cz = Math.cos(motionYaw) * Math.cos(motionPitch) * this.showcaseDist;
 
     this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(0, 0.58, 0);
+
+    if (this.showcaseRig) {
+      this.showcaseRig.chassisGroup.rotation.z = damp(
+        this.showcaseRig.chassisGroup.rotation.z,
+        -this.tiltRollNorm * 0.11,
+        10,
+        dt,
+      );
+      this.showcaseRig.chassisGroup.rotation.x = damp(
+        this.showcaseRig.chassisGroup.rotation.x,
+        this.tiltPitchNorm * 0.07,
+        10,
+        dt,
+      );
+      this.showcaseRig.chassisGroup.position.y = this.motionBounce * 0.09;
+      for (const pivot of this.showcaseRig.frontWheelPivots) {
+        pivot.rotation.y = damp(pivot.rotation.y, -this.tiltRollNorm * 0.44, 12, dt);
+      }
+    }
   }
 
   private updateRace(dt: number): void {
@@ -1800,6 +1888,7 @@ export class StreetRacingEngine {
   }
 
   private syncVehicleRigs(dt: number): void {
+    this.updateMotionSpring(dt);
     for (const v of this.vehicles) {
       const rig = this.vehicleRigs.get(v.id);
       if (!rig) continue;
@@ -1807,8 +1896,9 @@ export class StreetRacingEngine {
       rig.root.visible = !(v.isPlayer && this.cameraMode === 'cockpit');
       rig.root.position.set(v.x, v.y, v.z);
       rig.root.rotation.y = v.heading;
-      rig.chassisGroup.rotation.x = v.pitch;
-      rig.chassisGroup.rotation.z = v.roll;
+      rig.chassisGroup.rotation.x = v.pitch + (v.isPlayer ? this.tiltPitchNorm * 0.02 : 0);
+      rig.chassisGroup.rotation.z = v.roll + (v.isPlayer ? -this.tiltRollNorm * 0.032 : 0);
+      rig.chassisGroup.position.y = v.isPlayer ? this.motionBounce * 0.06 : 0;
 
       for (const pivot of rig.frontWheelPivots) {
         pivot.rotation.y = v.steerAngle;
@@ -2136,12 +2226,117 @@ export class StreetRacingEngine {
     this.heldKeys.clear();
   };
 
+  private resizeTimer = 0;
+
   private onResize = () => {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    if (width <= 0 || height <= 0) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+  };
+
+  private getScreenAngle(): number {
+    if (typeof window === 'undefined') return 0;
+    const scrAngle = window.screen?.orientation?.angle;
+    if (typeof scrAngle === 'number') return scrAngle;
+    const legacy = (window as Window & { orientation?: number }).orientation;
+    return typeof legacy === 'number' ? legacy : 0;
+  }
+
+  private applyTiltAngle(rollDeg: number, pitchDeg: number): void {
+    this.latestRawRollDeg = rollDeg;
+    this.latestRawPitchDeg = pitchDeg;
+    if (this.tiltZeroPitchDeg === null) {
+      this.tiltZeroPitchDeg = pitchDeg;
+    }
+
+    const relRoll = rollDeg - this.tiltZeroRollDeg;
+    const relPitch = clamp(pitchDeg - this.tiltZeroPitchDeg, -35, 35);
+
+    const absRoll = Math.abs(relRoll);
+    const deadzone = 3.0;
+    const maxAngle = 28.0;
+    const steerMag = absRoll <= deadzone ? 0 : clamp((absRoll - deadzone) / (maxAngle - deadzone), 0, 1);
+    const targetSteer = -Math.sign(relRoll) * Math.pow(steerMag, 1.15);
+
+    this.tiltSteerInput = this.tiltSteerInput * 0.68 + targetSteer * 0.32;
+    this.tiltRollNorm = this.tiltRollNorm * 0.72 + clamp(relRoll / 25, -1, 1) * 0.28;
+    this.tiltPitchNorm = this.tiltPitchNorm * 0.75 + clamp(relPitch / 30, -1, 1) * 0.25;
+  }
+
+  private onDeviceOrientation = (e: DeviceOrientationEvent) => {
+    if (e.gamma === null && e.beta === null) return;
+    this.hasOrientationEvent = true;
+
+    const gamma = e.gamma ?? 0;
+    const beta = e.beta ?? 45;
+    const angle = ((this.getScreenAngle() % 360) + 360) % 360;
+
+    let rollDeg = gamma;
+    let pitchDeg = beta;
+    if (angle === 90) {
+      rollDeg = beta;
+      pitchDeg = -gamma;
+    } else if (angle === 270) {
+      rollDeg = -beta;
+      pitchDeg = gamma;
+    } else if (angle === 180) {
+      rollDeg = -gamma;
+      pitchDeg = -beta;
+    }
+
+    this.applyTiltAngle(rollDeg, pitchDeg);
+  };
+
+  private onDeviceMotion = (e: DeviceMotionEvent) => {
+    const gAcc = e.accelerationIncludingGravity;
+    if (gAcc && gAcc.x !== null && gAcc.y !== null) {
+      const x = gAcc.x ?? 0;
+      const y = gAcc.y ?? 0;
+      const z = gAcc.z ?? 9.81;
+      const mag = Math.hypot(x, y, z);
+      const jerk = Math.abs(mag - this.lastAccelMag);
+      this.lastAccelMag = mag;
+
+      if (jerk > 2.4) {
+        this.motionBounceVel += clamp((jerk - 2.4) * 0.38, 0, 1.35);
+        if (this.sceneMode === 'race') {
+          this.cameraShake = Math.max(this.cameraShake, clamp((jerk - 2.4) * 0.035, 0, 0.14));
+        }
+      }
+
+      if (!this.hasOrientationEvent) {
+        const angle = ((this.getScreenAngle() % 360) + 360) % 360;
+        let latG = -x;
+        let pitchG = y;
+        if (angle === 90) {
+          latG = y;
+          pitchG = x;
+        } else if (angle === 270) {
+          latG = -y;
+          pitchG = -x;
+        } else if (angle === 180) {
+          latG = x;
+          pitchG = -y;
+        }
+        const approxRollDeg = clamp((latG / 9.81) * 48, -45, 45);
+        const approxPitchDeg = clamp((pitchG / 9.81) * 48, -45, 45);
+        this.applyTiltAngle(approxRollDeg, approxPitchDeg);
+      }
+    }
+  };
+
+  private onOrientationChange = () => {
+    this.tiltZeroPitchDeg = null;
+    this.onResize();
+    window.clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => this.onResize(), 120);
+  };
+
+  private onTouchUnlock = () => {
+    this.audio.unlockAndStart();
   };
 
   private onPointerDown = (e: PointerEvent) => {
@@ -2166,28 +2361,46 @@ export class StreetRacingEngine {
     this.isDragging = false;
   };
 
+  private attachMotionListeners(): void {
+    if (this.motionListenersBound) return;
+    this.motionListenersBound = true;
+    window.addEventListener('deviceorientation', this.onDeviceOrientation);
+    window.addEventListener('devicemotion', this.onDeviceMotion);
+  }
+
   private bindEvents(): void {
+    this.renderer.domElement.style.touchAction = 'none';
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
+    window.addEventListener('touchstart', this.onTouchUnlock, { passive: true });
+    this.attachMotionListeners();
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
   }
 
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    window.clearTimeout(this.resizeTimer);
 
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
+    window.removeEventListener('touchstart', this.onTouchUnlock);
+    window.removeEventListener('deviceorientation', this.onDeviceOrientation);
+    window.removeEventListener('devicemotion', this.onDeviceMotion);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
 
     this.clearRaceScene();
     if (this.showcaseRig) {
