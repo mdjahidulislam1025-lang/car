@@ -40,8 +40,8 @@ function createAsphaltTexture(
   const baseTone =
     env === 'city_night'
       ? isWetDay
-        ? '#232833'
-        : '#2b303a'
+        ? '#1d222c'
+        : '#272c36'
       : env === 'desert_circuit'
         ? '#2c2724'
         : env === 'mountain_highway'
@@ -51,31 +51,41 @@ function createAsphaltTexture(
   ctx.fillRect(0, 0, 512, 512);
 
   if (env === 'city_night') {
-    // Longitudinal glossy wet tire-track reflections / sheen
+    // Longitudinal glossy wet tire-track reflections & puddle sheen bands
     for (const laneCenter of [82, 196, 316, 430]) {
-      const grad = ctx.createLinearGradient(laneCenter - 46, 0, laneCenter + 46, 0);
+      const grad = ctx.createLinearGradient(laneCenter - 48, 0, laneCenter + 48, 0);
       grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(0.5, isWetDay ? 'rgba(186,230,253,0.08)' : 'rgba(255,255,255,0.04)');
+      grad.addColorStop(0.5, isWetDay ? 'rgba(186,230,253,0.11)' : 'rgba(255,255,255,0.05)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
-      ctx.fillRect(laneCenter - 46, 0, 92, 512);
+      ctx.fillRect(laneCenter - 48, 0, 96, 512);
+    }
+    // Subtle dark tarmac patches & rainwater dampness
+    for (let p = 0; p < 16; p++) {
+      const px = (p * 79 + 34) % 512;
+      const py = (p * 113 + 22) % 512;
+      const pGrad = ctx.createRadialGradient(px, py, 4, px, py, 34);
+      pGrad.addColorStop(0, isWetDay ? 'rgba(15,23,42,0.34)' : 'rgba(15,23,42,0.18)');
+      pGrad.addColorStop(1, 'rgba(15,23,42,0)');
+      ctx.fillStyle = pGrad;
+      ctx.fillRect(px - 36, py - 36, 72, 72);
     }
   }
 
-  for (let i = 0; i < 6500; i++) {
+  for (let i = 0; i < 7500; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.12)';
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.14)';
     ctx.fillRect(x, y, 2, 2);
   }
 
   if (env === 'city_night') {
-    // Yellow outer boulevard lines
+    // Yellow outer boulevard edge stripes
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(22, 0, 7, 512);
-    ctx.fillRect(483, 0, 7, 512);
+    ctx.fillRect(20, 0, 8, 512);
+    ctx.fillRect(484, 0, 8, 512);
 
-    // 3 dashed white lane dividers (4 realistic lanes)
+    // 3 crisp dashed white lane dividers (4 Dhaka boulevard lanes)
     ctx.fillStyle = '#f8fafc';
     for (const lx of [138, 256, 374]) {
       for (let y = 14; y < 512; y += 64) {
@@ -96,6 +106,139 @@ function createAsphaltTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, env === 'city_night' ? 72 : 60);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createAsphaltRoughnessMap(isWet: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Base asphalt roughness (brighter = rougher matte grain; darker = glossy wet mirror)
+  ctx.fillStyle = isWet ? '#6e6e6e' : '#b2b2b2';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Glossy tire-track & standing rainwater puddle streaks
+  for (const laneCenter of [82, 196, 316, 430]) {
+    const grad = ctx.createLinearGradient(laneCenter - 46, 0, laneCenter + 46, 0);
+    grad.addColorStop(0, 'rgba(20,20,20,0)');
+    grad.addColorStop(0.5, isWet ? 'rgba(18,18,18,0.85)' : 'rgba(70,70,70,0.45)');
+    grad.addColorStop(1, 'rgba(20,20,20,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(laneCenter - 46, 0, 92, 512);
+  }
+
+  for (let p = 0; p < 22; p++) {
+    const px = (p * 97 + 41) % 512;
+    const py = (p * 139 + 19) % 512;
+    const r = 20 + (p % 5) * 10;
+    const pGrad = ctx.createRadialGradient(px, py, 2, px, py, r);
+    pGrad.addColorStop(0, isWet ? 'rgba(12,12,12,0.92)' : 'rgba(65,65,65,0.4)');
+    pGrad.addColorStop(1, 'rgba(12,12,12,0)');
+    ctx.fillStyle = pGrad;
+    ctx.fillRect(px - r, py - r, r * 2, r * 2);
+  }
+
+  for (let i = 0; i < 4500; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)';
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 72);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+function createAsphaltBumpMap(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5500; i++) {
+    const v = 96 + Math.floor(Math.random() * 64);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 110);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+function createSidewalkPaverTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const tileW = 32;
+  const tileH = 16;
+  for (let row = 0; row < 16; row++) {
+    const offset = (row % 2) * (tileW / 2);
+    for (let col = -1; col < 9; col++) {
+      const shade = 92 + ((row * 7 + col * 11) % 24);
+      ctx.fillStyle = `rgb(${shade}, ${shade + 8}, ${shade + 18})`;
+      ctx.fillRect(col * tileW + offset + 1, row * tileH + 1, tileW - 2, tileH - 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(170, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createZebraCrosswalkTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 128);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+  for (let x = 20; x < 492; x += 48) {
+    ctx.fillRect(x, 10, 26, 108);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createConcreteGirderTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#c8c3b8';
+  ctx.fillRect(0, 0, 512, 256);
+
+  for (let i = 0; i < 3200; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+    ctx.fillRect(Math.random() * 512, Math.random() * 256, 3, 2);
+  }
+  // Precast viaduct segment seams & weathering streaks
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.24)';
+  for (let x = 0; x < 512; x += 128) {
+    ctx.fillRect(x, 0, 4, 256);
+  }
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+  ctx.fillRect(0, 210, 512, 46);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(90, 1);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -493,46 +636,141 @@ function createDreamsBillboardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createDhakaBuildingTexture(weather: DhakaWeatherPreset): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+function createDhakaBuildingFacadeSet(
+  weather: DhakaWeatherPreset,
+  style: 'glass_curtain' | 'balcony_commercial' | 'terracotta_civic',
+): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = 512;
+  colorCanvas.height = 1024;
+  const ctx = colorCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = 512;
+  roughCanvas.height = 1024;
+  const rCtx = roughCanvas.getContext('2d')!;
+
   const isWetDay = weather === 'daylight_wet';
   const isNightDrive = weather === 'night_drive';
 
-  ctx.fillStyle = isNightDrive ? '#1e293b' : isWetDay ? '#93c5fd' : '#cbd5e1';
-  ctx.fillRect(0, 0, 256, 512);
-
-  for (let row = 16; row < 496; row += 28) {
-    ctx.fillStyle = isNightDrive ? '#0f172a' : isWetDay ? '#e2e8f0' : '#94a3b8';
-    ctx.fillRect(0, row + 18, 256, 6);
-    for (let col = 14; col < 242; col += 28) {
-      const sunReflect = Math.random();
-      ctx.fillStyle = isNightDrive
-        ? sunReflect > 0.62
-          ? '#fde68a'
-          : sunReflect > 0.38
-            ? '#7dd3fc'
-            : '#0f172a'
+  // Concrete / cladding background & high matte roughness
+  ctx.fillStyle =
+    style === 'glass_curtain'
+      ? isNightDrive
+        ? '#17253b'
         : isWetDay
-          ? sunReflect > 0.65
-            ? '#60a5fa'
-            : sunReflect > 0.3
-              ? '#1d4ed8'
-              : '#0f172a'
-          : sunReflect > 0.72
+          ? '#6485a8'
+          : '#7d8fa3'
+      : style === 'terracotta_civic'
+        ? isNightDrive
+          ? '#3b2421'
+          : '#a85a43'
+        : isNightDrive
+          ? '#242c3b'
+          : '#d6d3cb';
+  ctx.fillRect(0, 0, 512, 1024);
+
+  rCtx.fillStyle = style === 'glass_curtain' ? '#585858' : '#d2d2d2';
+  rCtx.fillRect(0, 0, 512, 1024);
+
+  // Upper facade floor grid (y = 0..880)
+  const rowStep = style === 'glass_curtain' ? 42 : 48;
+  for (let row = 18; row < 860; row += rowStep) {
+    // Structural spandrel slab / balcony ledge
+    ctx.fillStyle =
+      style === 'glass_curtain'
+        ? isNightDrive
+          ? '#0f172a'
+          : '#cbd5e1'
+        : style === 'terracotta_civic'
+          ? '#7c2d12'
+          : '#94a3b8';
+    ctx.fillRect(0, row + rowStep - 12, 512, 9);
+
+    if (style === 'balcony_commercial') {
+      // Dark underside shadow beneath balcony slab
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.fillRect(0, row + rowStep - 16, 512, 4);
+    }
+
+    const colStep = style === 'glass_curtain' ? 48 : 56;
+    for (let col = 16; col < 492; col += colStep) {
+      const seed = Math.random();
+      let winColor: string;
+      if (isNightDrive) {
+        winColor =
+          seed > 0.62
             ? '#fde68a'
-            : sunReflect > 0.35
-              ? '#334155'
-              : '#1e3a5f';
-      ctx.fillRect(col, row, 18, 16);
+            : seed > 0.38
+              ? '#7dd3fc'
+              : seed > 0.22
+                ? '#f59e0b'
+                : '#0f172a';
+      } else if (isWetDay) {
+        winColor =
+          style === 'glass_curtain'
+            ? seed > 0.55
+              ? '#93c5fd'
+              : seed > 0.22
+                ? '#3b82f6'
+                : '#1e3a8a'
+            : seed > 0.62
+              ? '#bae6fd'
+              : seed > 0.3
+                ? '#334155'
+                : '#1e293b';
+      } else {
+        winColor =
+          seed > 0.72
+            ? '#fcd34d'
+            : seed > 0.36
+              ? '#38bdf8'
+              : '#1e293b';
+      }
+
+      const wW = style === 'glass_curtain' ? 38 : 38;
+      const wH = style === 'glass_curtain' ? 28 : 26;
+      ctx.fillStyle = winColor;
+      ctx.fillRect(col, row, wW, wH);
+
+      // Window reflection diagonal highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(col + 3, row + 3, wW * 0.38, wH - 6);
+
+      // Glossy low-roughness mask inside glass window bays
+      rCtx.fillStyle = '#181818';
+      rCtx.fillRect(col, row, wW, wH);
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  // Ground-Floor Illuminated Dhaka Shopfront / Canopy Band (y = 880..1024)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 880, 512, 144);
+  const awnings = [
+    { x: 16, w: 148, bg: '#059669', title: 'বই ও স্টেশনারি' },
+    { x: 180, w: 152, bg: '#dc2626', title: 'DHAKA MART' },
+    { x: 348, w: 148, bg: '#0284c7', title: 'কফি হাউস' },
+  ];
+  for (const aw of awnings) {
+    ctx.fillStyle = aw.bg;
+    ctx.fillRect(aw.x, 892, aw.w, 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 17px "Noto Sans Bengali", Arial, sans-serif';
+    ctx.fillText(aw.title, aw.x + aw.w * 0.5, 909);
+
+    ctx.fillStyle = isNightDrive ? '#fde68a' : '#7dd3fc';
+    ctx.fillRect(aw.x + 8, 934, aw.w - 16, 78);
+    rCtx.fillStyle = '#141414';
+    rCtx.fillRect(aw.x + 8, 934, aw.w - 16, 78);
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  return { map, roughnessMap };
 }
 
 function createLandmarkHeaderTexture(title: string): THREE.CanvasTexture {
@@ -545,11 +783,105 @@ function createLandmarkHeaderTexture(title: string): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 512, 112);
   ctx.fillStyle = '#1d4ed8';
   ctx.fillRect(6, 6, 500, 100);
+  ctx.strokeStyle = '#93c5fd';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 10, 492, 92);
   ctx.fillStyle = '#f8fafc';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 42px Arial, sans-serif';
   ctx.fillText(title, 256, 58);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createVerticalPoleSignTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0b683e';
+  ctx.fillRect(0, 0, 256, 512);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, 240, 496);
+
+  const items = [
+    { y: 98, bn: 'ঢাকা বিশ্ববিদ্যালয়', en: 'Dhaka University', arrow: '↑' },
+    { y: 262, bn: 'মতিঝিল', en: 'Motijheel', arrow: '↗' },
+    { y: 422, bn: 'গুলশান', en: 'Gulshan', arrow: '←' },
+  ];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (i > 0) {
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(18, it.y - 82, 220, 4);
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 26px "Noto Sans Bengali", "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText(it.bn, 22, it.y - 20);
+    ctx.font = '600 20px Arial, sans-serif';
+    ctx.fillStyle = '#dcfce7';
+    ctx.fillText(it.en, 22, it.y + 18);
+
+    ctx.fillStyle = '#fde047';
+    ctx.textAlign = 'right';
+    ctx.font = 'bold 46px Arial, sans-serif';
+    ctx.fillText(it.arrow, 236, it.y + 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createMetroTrainSideTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#059669';
+  ctx.fillRect(0, 86, 512, 26);
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 74, 512, 12);
+
+  // Sleek tinted passenger windows & sliding doors
+  for (let x = 24; x < 480; x += 78) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(x, 22, 42, 42);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(x + 48, 18, 22, 92);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(x + 51, 24, 16, 40);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createMetroStationFasciaTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#064e3b';
+  ctx.fillRect(0, 0, 1024, 128);
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 114, 1024, 14);
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 48px "Noto Sans Bengali", "Hind Siliguri", Arial, sans-serif';
+  ctx.fillText('ঢাকা মেট্রো রেল  ·  MRT LINE-6', 512, 60);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -563,26 +895,53 @@ function createDhakaBusRearTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   ctx.fillStyle = '#dc2626';
-  ctx.fillRect(0, 0, 256, 180);
+  ctx.fillRect(0, 0, 256, 176);
   ctx.fillStyle = '#15803d';
-  ctx.fillRect(0, 180, 256, 76);
+  ctx.fillRect(0, 176, 256, 80);
 
-  // Rear window
   ctx.fillStyle = '#0f172a';
-  ctx.fillRect(24, 24, 208, 66);
+  ctx.fillRect(24, 22, 208, 66);
 
-  // "ঢাকা পরিবহন" signage
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.font = 'bold 34px "Noto Sans Bengali", "Hind Siliguri", Arial, sans-serif';
-  ctx.fillText('ঢাকা পরিবহন', 128, 146);
+  ctx.fillText('ঢাকা পরিবহন', 128, 134);
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 18px "Noto Sans Bengali", Arial, sans-serif';
+  ctx.fillText('মিরপুর ১০ → মতিঝিল', 128, 162);
 
-  // Yellow plate + red tail lamps
   ctx.fillStyle = '#facc15';
-  ctx.fillRect(92, 198, 72, 22);
+  ctx.fillRect(90, 200, 76, 22);
   ctx.fillStyle = '#ef4444';
-  ctx.fillRect(18, 196, 30, 20);
-  ctx.fillRect(208, 196, 30, 20);
+  ctx.fillRect(16, 198, 34, 20);
+  ctx.fillRect(206, 198, 34, 20);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createDhakaBusSideTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 0, 512, 132);
+  ctx.fillStyle = '#15803d';
+  ctx.fillRect(0, 132, 512, 60);
+
+  for (let x = 22; x < 480; x += 62) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(x, 22, 50, 56);
+    ctx.fillStyle = 'rgba(186,230,253,0.22)';
+    ctx.fillRect(x + 4, 26, 18, 48);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 28px "Noto Sans Bengali", Arial, sans-serif';
+  ctx.fillText('ঢাকা মেট্রো পরিবহন', 256, 114);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -596,20 +955,22 @@ function createDhakaCngRearTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   ctx.fillStyle = '#111827';
-  ctx.fillRect(0, 0, 256, 140);
+  ctx.fillRect(0, 0, 256, 136);
   ctx.fillStyle = '#059669';
-  ctx.fillRect(0, 140, 256, 116);
+  ctx.fillRect(0, 136, 256, 120);
 
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(46, 28, 164, 52);
 
   ctx.fillStyle = '#f8fafc';
   ctx.textAlign = 'center';
-  ctx.font = 'bold 42px Arial, sans-serif';
-  ctx.fillText('CNG', 128, 188);
-
+  ctx.font = 'bold 40px Arial, sans-serif';
+  ctx.fillText('CNG', 128, 178);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(72, 198, 112, 34);
   ctx.fillStyle = '#facc15';
-  ctx.fillRect(90, 212, 76, 22);
+  ctx.font = 'bold 17px "Noto Sans Bengali", Arial, sans-serif';
+  ctx.fillText('ঢাকা মেট্রো-থ', 128, 220);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -712,38 +1073,72 @@ function createDhakaCngMesh(
   rearTex: THREE.CanvasTexture,
 ): THREE.Group {
   const cng = new THREE.Group();
-  const greenMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.42, metalness: 0.25 });
-  const hoodMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
-  const rearMat = new THREE.MeshStandardMaterial({ map: rearTex, roughness: 0.6 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
-  mats.push(greenMat, hoodMat, rearMat, tireMat);
+  const greenMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.36, metalness: 0.28 });
+  const hoodMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.84 });
+  const rearMat = new THREE.MeshStandardMaterial({ map: rearTex, roughness: 0.55 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.14, metalness: 0.85 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8, roughness: 0.25 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88 });
+  mats.push(greenMat, hoodMat, rearMat, glassMat, chromeMat, headMat, tailMat, tireMat);
 
-  const bodyGeo = new THREE.BoxGeometry(1.36, 1.48, 2.38);
-  const roofGeo = new THREE.BoxGeometry(1.32, 0.16, 2.02);
+  const lowerCowlingGeo = new THREE.BoxGeometry(1.38, 0.72, 2.42);
+  const noseCowlGeo = new THREE.BoxGeometry(0.92, 0.68, 0.52);
+  const rearCabGeo = new THREE.BoxGeometry(1.36, 0.86, 1.52);
+  const canopyGeo = new THREE.CylinderGeometry(0.68, 0.68, 1.98, 10, 1, false, 0, Math.PI);
+  canopyGeo.rotateZ(Math.PI / 2);
+  canopyGeo.rotateY(Math.PI / 2);
+  const windshieldGeo = new THREE.BoxGeometry(1.16, 0.64, 0.08);
+  const mudguardGeo = new THREE.BoxGeometry(0.32, 0.2, 0.56);
+  const lampGeo = new THREE.BoxGeometry(0.22, 0.14, 0.08);
   const wheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
   wheelGeo.rotateZ(Math.PI / 2);
-  geos.push(bodyGeo, roofGeo, wheelGeo);
+  geos.push(
+    lowerCowlingGeo,
+    noseCowlGeo,
+    rearCabGeo,
+    canopyGeo,
+    windshieldGeo,
+    mudguardGeo,
+    lampGeo,
+    wheelGeo,
+  );
 
-  const body = new THREE.Mesh(bodyGeo, [
-    greenMat,
-    greenMat,
-    hoodMat,
-    hoodMat,
-    greenMat,
-    rearMat,
-  ]);
-  body.position.set(0, 0.96, 0);
-  const roof = new THREE.Mesh(roofGeo, hoodMat);
-  roof.position.set(0, 1.72, -0.1);
+  const lower = new THREE.Mesh(lowerCowlingGeo, [greenMat, greenMat, greenMat, greenMat, greenMat, rearMat]);
+  lower.position.set(0, 0.6, 0);
+  const nose = new THREE.Mesh(noseCowlGeo, greenMat);
+  nose.position.set(0, 0.64, 1.18);
+  const cab = new THREE.Mesh(rearCabGeo, [hoodMat, hoodMat, hoodMat, hoodMat, hoodMat, rearMat]);
+  cab.position.set(0, 1.32, -0.45);
+  const canopy = new THREE.Mesh(canopyGeo, hoodMat);
+  canopy.scale.set(1.02, 0.42, 1.0);
+  canopy.position.set(0, 1.72, -0.05);
+  const windshield = new THREE.Mesh(windshieldGeo, glassMat);
+  windshield.position.set(0, 1.34, 0.84);
+  windshield.rotation.x = -0.24;
+  const mudguard = new THREE.Mesh(mudguardGeo, greenMat);
+  mudguard.position.set(0, 0.44, 1.02);
+  const headlight = new THREE.Mesh(lampGeo, headMat);
+  headlight.position.set(0, 0.66, 1.45);
+  const bumper = new THREE.Mesh(lampGeo, chromeMat);
+  bumper.scale.set(5.4, 0.9, 1.2);
+  bumper.position.set(0, 0.36, 1.44);
+
+  for (const sx of [-0.52, 0.52]) {
+    const tail = new THREE.Mesh(lampGeo, tailMat);
+    tail.position.set(sx, 0.6, -1.23);
+    cng.add(tail);
+  }
 
   const wFront = new THREE.Mesh(wheelGeo, tireMat);
-  wFront.position.set(0, 0.24, 0.96);
+  wFront.position.set(0, 0.24, 1.02);
   const wRearL = new THREE.Mesh(wheelGeo, tireMat);
-  wRearL.position.set(-0.62, 0.24, -0.82);
+  wRearL.position.set(-0.62, 0.24, -0.84);
   const wRearR = new THREE.Mesh(wheelGeo, tireMat);
-  wRearR.position.set(0.62, 0.24, -0.82);
+  wRearR.position.set(0.62, 0.24, -0.84);
 
-  cng.add(body, roof, wFront, wRearL, wRearR);
+  cng.add(lower, nose, cab, canopy, windshield, mudguard, headlight, bumper, wFront, wRearL, wRearR);
   return cng;
 }
 
@@ -751,25 +1146,34 @@ function createDhakaBusMesh(
   geos: THREE.BufferGeometry[],
   mats: THREE.Material[],
   rearTex: THREE.CanvasTexture,
+  sideTex: THREE.CanvasTexture,
 ): THREE.Group {
   const bus = new THREE.Group();
-  const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.2 });
-  const greenMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.5, metalness: 0.15 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, metalness: 0.22 });
+  const greenMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.48, metalness: 0.16 });
+  const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.4 });
   const rearMat = new THREE.MeshStandardMaterial({ map: rearTex, roughness: 0.45 });
-  const winMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.7 });
+  const winMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.14, metalness: 0.78 });
+  const acMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const ledHeaderMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88 });
-  mats.push(redMat, greenMat, rearMat, winMat, tireMat);
+  mats.push(redMat, greenMat, sideMat, rearMat, winMat, acMat, headMat, tailMat, ledHeaderMat, tireMat);
 
-  const bodyGeo = new THREE.BoxGeometry(2.55, 2.58, 8.8);
-  const lowerSkirtGeo = new THREE.BoxGeometry(2.57, 0.65, 8.82);
-  const sideWinGeo = new THREE.BoxGeometry(2.58, 0.85, 8.1);
-  const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.28, 12);
+  const bodyGeo = new THREE.BoxGeometry(2.58, 2.58, 9.0);
+  const lowerSkirtGeo = new THREE.BoxGeometry(2.61, 0.68, 9.04);
+  const windshieldGeo = new THREE.BoxGeometry(2.36, 1.05, 0.14);
+  const ledStripGeo = new THREE.BoxGeometry(1.75, 0.24, 0.1);
+  const acPodGeo = new THREE.BoxGeometry(1.65, 0.34, 2.1);
+  const lampGeo = new THREE.BoxGeometry(0.36, 0.2, 0.1);
+  const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.28, 14);
   wheelGeo.rotateZ(Math.PI / 2);
-  geos.push(bodyGeo, lowerSkirtGeo, sideWinGeo, wheelGeo);
+  geos.push(bodyGeo, lowerSkirtGeo, windshieldGeo, ledStripGeo, acPodGeo, lampGeo, wheelGeo);
 
   const body = new THREE.Mesh(bodyGeo, [
-    redMat,
-    redMat,
+    sideMat,
+    sideMat,
     redMat,
     greenMat,
     redMat,
@@ -780,60 +1184,145 @@ function createDhakaBusMesh(
   const skirt = new THREE.Mesh(lowerSkirtGeo, greenMat);
   skirt.position.set(0, 0.74, 0);
 
-  const sideWins = new THREE.Mesh(sideWinGeo, winMat);
-  sideWins.position.set(0, 2.22, 0.12);
+  const frontWin = new THREE.Mesh(windshieldGeo, winMat);
+  frontWin.position.set(0, 2.18, 4.52);
+  const routeLed = new THREE.Mesh(ledStripGeo, ledHeaderMat);
+  routeLed.position.set(0, 2.86, 4.53);
+
+  for (const az of [-1.8, 1.6]) {
+    const ac = new THREE.Mesh(acPodGeo, acMat);
+    ac.position.set(0, 3.18, az);
+    bus.add(ac);
+  }
+  for (const lx of [-0.92, 0.92]) {
+    const hl = new THREE.Mesh(lampGeo, headMat);
+    hl.position.set(lx, 0.82, 4.53);
+    const tl = new THREE.Mesh(lampGeo, tailMat);
+    tl.position.set(lx, 0.86, -4.53);
+    bus.add(hl, tl);
+  }
 
   for (const [wx, wz] of [
-    [-1.18, -2.8],
-    [1.18, -2.8],
-    [-1.18, 2.7],
-    [1.18, 2.7],
+    [-1.18, -2.85],
+    [1.18, -2.85],
+    [-1.18, 2.75],
+    [1.18, 2.75],
   ]) {
     const w = new THREE.Mesh(wheelGeo, tireMat);
     w.position.set(wx, 0.46, wz);
     bus.add(w);
   }
 
-  bus.add(body, skirt, sideWins);
+  bus.add(body, skirt, frontWin, routeLed);
   return bus;
+}
+
+function createDhakaMotoMesh(
+  geos: THREE.BufferGeometry[],
+  mats: THREE.Material[],
+  accentHex = 0xdc2626,
+): THREE.Group {
+  const moto = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.32, metalness: 0.45 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.5 });
+  const jacketMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.2 });
+  const visorMat = new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.1, metalness: 0.9 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  mats.push(bodyMat, frameMat, jacketMat, helmetMat, visorMat, headMat, tailMat);
+
+  const wheelGeo = new THREE.TorusGeometry(0.28, 0.075, 8, 16);
+  wheelGeo.rotateY(Math.PI / 2);
+  const chassisGeo = new THREE.BoxGeometry(0.38, 0.36, 1.35);
+  const tankGeo = new THREE.BoxGeometry(0.42, 0.28, 0.62);
+  const forkGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.72, 6);
+  const riderTorsoGeo = new THREE.BoxGeometry(0.46, 0.62, 0.32);
+  const helmetGeo = new THREE.SphereGeometry(0.19, 10, 8);
+  const lampGeo = new THREE.BoxGeometry(0.16, 0.12, 0.08);
+  geos.push(wheelGeo, chassisGeo, tankGeo, forkGeo, riderTorsoGeo, helmetGeo, lampGeo);
+
+  const wFront = new THREE.Mesh(wheelGeo, frameMat);
+  wFront.position.set(0, 0.32, 0.72);
+  const wRear = new THREE.Mesh(wheelGeo, frameMat);
+  wRear.position.set(0, 0.32, -0.72);
+  const chassis = new THREE.Mesh(chassisGeo, frameMat);
+  chassis.position.set(0, 0.58, 0);
+  const tank = new THREE.Mesh(tankGeo, bodyMat);
+  tank.position.set(0, 0.84, 0.16);
+  const fork = new THREE.Mesh(forkGeo, frameMat);
+  fork.position.set(0, 0.66, 0.62);
+  fork.rotation.x = -0.35;
+  const torso = new THREE.Mesh(riderTorsoGeo, jacketMat);
+  torso.position.set(0, 1.18, -0.05);
+  torso.rotation.x = 0.25;
+  const helmet = new THREE.Mesh(helmetGeo, helmetMat);
+  helmet.position.set(0, 1.62, 0.08);
+  const visor = new THREE.Mesh(lampGeo, visorMat);
+  visor.scale.set(1.2, 0.9, 1);
+  visor.position.set(0, 1.62, 0.24);
+  const headlight = new THREE.Mesh(lampGeo, headMat);
+  headlight.position.set(0, 0.88, 0.78);
+  const taillight = new THREE.Mesh(lampGeo, tailMat);
+  taillight.position.set(0, 0.76, -0.84);
+
+  moto.add(wFront, wRear, chassis, tank, fork, torso, helmet, visor, headlight, taillight);
+  return moto;
 }
 
 function createDhakaSedanMesh(
   geos: THREE.BufferGeometry[],
   mats: THREE.Material[],
+  paintHex = 0xf8fafc,
 ): THREE.Group {
   const sedan = new THREE.Group();
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.22, metalness: 0.4 });
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: paintHex,
+    roughness: 0.18,
+    metalness: 0.42,
+    clearcoat: 0.85,
+  });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.85 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   const redMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
-  mats.push(whiteMat, glassMat, redMat, tireMat);
+  mats.push(bodyMat, glassMat, headMat, redMat, tireMat);
 
-  const baseGeo = new THREE.BoxGeometry(1.85, 0.65, 4.4);
-  const cabinGeo = new THREE.BoxGeometry(1.62, 0.56, 2.2);
-  const tailGeo = new THREE.BoxGeometry(1.55, 0.14, 0.08);
-  const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12);
+  const baseGeo = new THREE.BoxGeometry(1.86, 0.66, 4.46);
+  const cabinGeo = new THREE.BoxGeometry(1.62, 0.56, 2.25);
+  const roofGeo = new THREE.BoxGeometry(1.56, 0.1, 1.85);
+  const lampGeo = new THREE.BoxGeometry(0.42, 0.14, 0.08);
+  const tailGeo = new THREE.BoxGeometry(1.58, 0.14, 0.08);
+  const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14);
   wheelGeo.rotateZ(Math.PI / 2);
-  geos.push(baseGeo, cabinGeo, tailGeo, wheelGeo);
+  geos.push(baseGeo, cabinGeo, roofGeo, lampGeo, tailGeo, wheelGeo);
 
-  const base = new THREE.Mesh(baseGeo, whiteMat);
+  const base = new THREE.Mesh(baseGeo, bodyMat);
   base.position.set(0, 0.54, 0);
   const cabin = new THREE.Mesh(cabinGeo, glassMat);
-  cabin.position.set(0, 1.08, -0.15);
+  cabin.position.set(0, 1.08, -0.14);
+  const roof = new THREE.Mesh(roofGeo, bodyMat);
+  roof.position.set(0, 1.38, -0.18);
   const tail = new THREE.Mesh(tailGeo, redMat);
-  tail.position.set(0, 0.68, -2.21);
+  tail.position.set(0, 0.68, -2.24);
+
+  for (const hx of [-0.66, 0.66]) {
+    const hl = new THREE.Mesh(lampGeo, headMat);
+    hl.position.set(hx, 0.64, 2.24);
+    sedan.add(hl);
+  }
 
   for (const [wx, wz] of [
-    [-0.88, 1.32],
-    [0.88, 1.32],
-    [-0.88, -1.32],
-    [0.88, -1.32],
+    [-0.88, 1.34],
+    [0.88, 1.34],
+    [-0.88, -1.34],
+    [0.88, -1.34],
   ]) {
     const w = new THREE.Mesh(wheelGeo, tireMat);
     w.position.set(wx, 0.32, wz);
     sedan.add(w);
   }
-  sedan.add(base, cabin, tail);
+  sedan.add(base, cabin, roof, tail);
   return sedan;
 }
 
@@ -931,32 +1420,39 @@ export function buildTrackEnvironment(
     group.add(skyDome);
   }
 
-  // 2. Road Asphalt Ribbon (glossy wet reflective tarmac in daylight_wet & night_drive)
+  // 2. Road Asphalt Ribbon (glossy wet reflective tarmac with PBR roughnessMap & bumpMap)
   const asphaltTex = createAsphaltTexture(track.environment, isWetDay || isNightDrive);
   asphaltTex.anisotropy = maxAnisotropy;
   texs.push(asphaltTex);
 
   const roadGeo = buildRibbonGeometry(spline, spline.roadWidth * 0.54, 0.03);
   geos.push(roadGeo);
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    roughness:
-      track.environment === 'city_night'
-        ? isNightDrive
-          ? 0.34
-          : isWetDay
-            ? 0.24
-            : 0.58
-        : 0.72,
-    metalness:
-      track.environment === 'city_night'
-        ? isNightDrive
-          ? 0.18
-          : isWetDay
-            ? 0.24
-            : 0.08
-        : 0.04,
-  });
+
+  let roadMat: THREE.Material;
+  if (track.environment === 'city_night') {
+    const roadRoughMap = createAsphaltRoughnessMap(isWetDay || isNightDrive);
+    const roadBumpMap = createAsphaltBumpMap();
+    roadRoughMap.anisotropy = maxAnisotropy;
+    roadBumpMap.anisotropy = maxAnisotropy;
+    texs.push(roadRoughMap, roadBumpMap);
+
+    roadMat = new THREE.MeshPhysicalMaterial({
+      map: asphaltTex,
+      roughnessMap: roadRoughMap,
+      bumpMap: roadBumpMap,
+      bumpScale: 0.035,
+      roughness: isNightDrive ? 0.52 : isWetDay ? 0.42 : 0.78,
+      metalness: isNightDrive ? 0.16 : isWetDay ? 0.22 : 0.06,
+      clearcoat: isWetDay ? 0.72 : isNightDrive ? 0.52 : 0.14,
+      clearcoatRoughness: isWetDay ? 0.18 : 0.34,
+    });
+  } else {
+    roadMat = new THREE.MeshStandardMaterial({
+      map: asphaltTex,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+  }
   mats.push(roadMat);
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
@@ -968,34 +1464,61 @@ export function buildTrackEnvironment(
   if (track.environment === 'city_night') {
     const redWhiteCurbTex = createStripedCurbTexture('#dc2626', '#f8fafc', 200);
     const blackWhiteCurbTex = createStripedCurbTexture('#111827', '#f8fafc', 200);
+    const paverTex = createSidewalkPaverTexture();
     redWhiteCurbTex.anisotropy = maxAnisotropy;
     blackWhiteCurbTex.anisotropy = maxAnisotropy;
-    texs.push(redWhiteCurbTex, blackWhiteCurbTex);
+    paverTex.anisotropy = maxAnisotropy;
+    texs.push(redWhiteCurbTex, blackWhiteCurbTex, paverTex);
 
     const leftCurbMat = new THREE.MeshStandardMaterial({
       map: redWhiteCurbTex,
-      roughness: 0.65,
+      roughness: 0.62,
       metalness: 0.05,
     });
     const rightCurbMat = new THREE.MeshStandardMaterial({
       map: blackWhiteCurbTex,
-      roughness: 0.65,
+      roughness: 0.62,
       metalness: 0.05,
     });
     const sidewalkMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.88,
+      map: paverTex,
+      roughness: 0.84,
+      metalness: 0.04,
     });
     const steelRailMat = new THREE.MeshStandardMaterial({
       color: 0xdbe3ee,
-      metalness: 0.82,
-      roughness: 0.28,
+      metalness: 0.84,
+      roughness: 0.26,
     });
     const hedgeMat = new THREE.MeshStandardMaterial({
       color: 0x166534,
       roughness: 0.9,
     });
     mats.push(leftCurbMat, rightCurbMat, sidewalkMat, steelRailMat, hedgeMat);
+
+    // Crisp Dhaka pedestrian zebra crosswalks near Start, Gantry, and Overbridge
+    const zebraTex = createZebraCrosswalkTexture();
+    zebraTex.anisotropy = maxAnisotropy;
+    texs.push(zebraTex);
+    const zebraGeo = new THREE.PlaneGeometry(spline.roadWidth * 1.02, 3.6);
+    zebraGeo.rotateX(-Math.PI / 2);
+    const zebraMat = new THREE.MeshStandardMaterial({
+      map: zebraTex,
+      transparent: true,
+      roughness: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    geos.push(zebraGeo);
+    mats.push(zebraMat);
+    for (const zIdx of [2, 16, 48]) {
+      const zs = spline.samples[zIdx % spline.samples.length];
+      const zebra = new THREE.Mesh(zebraGeo, zebraMat);
+      zebra.position.set(zs.x, zs.y + 0.05, zs.z);
+      zebra.rotation.y = Math.atan2(zs.tx, zs.tz);
+      group.add(zebra);
+    }
 
     for (const side of [-1, 1]) {
       const curbGeo = buildCurbOrWallGeometry(spline, side * (wallOffset - 0.12), 0.72, 0.36, 0.01);
@@ -1180,29 +1703,37 @@ export function buildTrackEnvironment(
   if (track.environment === 'city_night') {
     // === A. ELEVATED DHAKA METRO RAIL (MRT-6) VIADUCT ON RIGHT SIDE ===
     const viaductOffset = spline.roadWidth * 0.56 + 3.4;
+    const girderTex = createConcreteGirderTexture();
+    girderTex.anisotropy = maxAnisotropy;
+    texs.push(girderTex);
+
     const viaductConcreteMat = new THREE.MeshStandardMaterial({
-      color: 0xc8c3b8,
-      roughness: 0.84,
-      metalness: 0.04,
+      map: girderTex,
+      roughness: 0.82,
+      metalness: 0.05,
     });
     const viaductSteelMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
-      roughness: 0.45,
-      metalness: 0.72,
+      roughness: 0.4,
+      metalness: 0.76,
     });
     mats.push(viaductConcreteMat, viaductSteelMat);
 
-    const girderGeo = buildCurbOrWallGeometry(spline, viaductOffset, 4.4, 1.45, 7.2);
-    const lowerParapetGeo = buildCurbOrWallGeometry(spline, viaductOffset - 2.05, 0.35, 0.75, 8.65);
-    const railFenceGeo = buildCurbOrWallGeometry(spline, viaductOffset - 2.05, 0.1, 0.65, 9.4);
-    geos.push(girderGeo, lowerParapetGeo, railFenceGeo);
+    const girderGeo = buildCurbOrWallGeometry(spline, viaductOffset, 4.5, 1.48, 7.2);
+    const lowerParapetGeo = buildCurbOrWallGeometry(spline, viaductOffset - 2.1, 0.36, 0.78, 8.68);
+    const railFenceGeo = buildCurbOrWallGeometry(spline, viaductOffset - 2.1, 0.1, 0.65, 9.46);
+    const trackRailGeo = buildCurbOrWallGeometry(spline, viaductOffset - 0.7, 0.14, 0.14, 8.75);
+    const trackRailGeo2 = buildCurbOrWallGeometry(spline, viaductOffset + 0.7, 0.14, 0.14, 8.75);
+    geos.push(girderGeo, lowerParapetGeo, railFenceGeo, trackRailGeo, trackRailGeo2);
 
     const girderMesh = new THREE.Mesh(girderGeo, viaductConcreteMat);
     girderMesh.castShadow = true;
     girderMesh.receiveShadow = true;
     const parapetMesh = new THREE.Mesh(lowerParapetGeo, viaductConcreteMat);
     const fenceMesh = new THREE.Mesh(railFenceGeo, viaductSteelMat);
-    group.add(girderMesh, parapetMesh, fenceMesh);
+    const railL = new THREE.Mesh(trackRailGeo, viaductSteelMat);
+    const railR = new THREE.Mesh(trackRailGeo2, viaductSteelMat);
+    group.add(girderMesh, parapetMesh, fenceMesh, railL, railR);
 
     // Alternating "Dhaka Metro Rail" emblem & National Martyrs' Memorial pillars
     const emblemTex = createDhakaMetroEmblemPillarTexture();
@@ -1211,13 +1742,15 @@ export function buildTrackEnvironment(
     muralTex.anisotropy = maxAnisotropy;
     texs.push(emblemTex, muralTex);
 
-    const pillarShaftGeo = new THREE.BoxGeometry(2.1, 6.2, 2.3);
+    const pillarShaftGeo = new THREE.BoxGeometry(2.15, 6.2, 2.35);
     pillarShaftGeo.translate(0, 3.1, 0);
-    const pillarCapGeo = new THREE.BoxGeometry(4.4, 1.15, 2.45);
+    const pillarCapGeo = new THREE.BoxGeometry(4.55, 1.18, 2.55);
     pillarCapGeo.translate(0, 6.75, 0);
-    const emblemMat = new THREE.MeshStandardMaterial({ map: emblemTex, roughness: 0.76 });
-    const muralMat = new THREE.MeshStandardMaterial({ map: muralTex, roughness: 0.78 });
-    geos.push(pillarShaftGeo, pillarCapGeo);
+    const catenaryMastGeo = new THREE.BoxGeometry(0.16, 3.8, 0.16);
+    const catenaryArmGeo = new THREE.BoxGeometry(2.8, 0.14, 0.14);
+    const emblemMat = new THREE.MeshStandardMaterial({ map: emblemTex, roughness: 0.74 });
+    const muralMat = new THREE.MeshStandardMaterial({ map: muralTex, roughness: 0.76 });
+    geos.push(pillarShaftGeo, pillarCapGeo, catenaryMastGeo, catenaryArmGeo);
     mats.push(emblemMat, muralMat);
 
     const viaductPillarStep = 6;
@@ -1225,6 +1758,8 @@ export function buildTrackEnvironment(
     const emblemInst = new THREE.InstancedMesh(pillarShaftGeo, emblemMat, viaductPillarCount);
     const muralInst = new THREE.InstancedMesh(pillarShaftGeo, muralMat, viaductPillarCount);
     const capInst = new THREE.InstancedMesh(pillarCapGeo, viaductConcreteMat, viaductPillarCount);
+    const mastInst = new THREE.InstancedMesh(catenaryMastGeo, viaductSteelMat, viaductPillarCount);
+    const catenaryArmInst = new THREE.InstancedMesh(catenaryArmGeo, viaductSteelMat, viaductPillarCount);
     let ePlaced = 0;
     let mPlaced = 0;
     let cPlaced = 0;
@@ -1234,8 +1769,9 @@ export function buildTrackEnvironment(
       const px = s.x + s.rx * viaductOffset;
       const pz = s.z + s.rz * viaductOffset;
       if (isInsideRoad(px, pz)) continue;
+      const yaw = Math.atan2(s.tx, s.tz);
       dummy.position.set(px, s.y - 0.1, pz);
-      dummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       if (pillarToggle % 2 === 0) {
@@ -1243,48 +1779,171 @@ export function buildTrackEnvironment(
       } else {
         muralInst.setMatrixAt(mPlaced++, dummy.matrix);
       }
-      capInst.setMatrixAt(cPlaced++, dummy.matrix);
+      capInst.setMatrixAt(cPlaced, dummy.matrix);
+
+      // Overhead catenary gantry mast perched on viaduct outer edge
+      dummy.position.set(px + s.rx * 2.0, s.y + 10.6, pz + s.rz * 2.0);
+      dummy.updateMatrix();
+      mastInst.setMatrixAt(cPlaced, dummy.matrix);
+      dummy.position.set(px + s.rx * 0.7, s.y + 12.45, pz + s.rz * 0.7);
+      dummy.updateMatrix();
+      catenaryArmInst.setMatrixAt(cPlaced, dummy.matrix);
+      cPlaced++;
       pillarToggle++;
     }
     emblemInst.count = ePlaced;
     muralInst.count = mPlaced;
     capInst.count = cPlaced;
+    mastInst.count = cPlaced;
+    catenaryArmInst.count = cPlaced;
     emblemInst.instanceMatrix.needsUpdate = true;
     muralInst.instanceMatrix.needsUpdate = true;
     capInst.instanceMatrix.needsUpdate = true;
+    mastInst.instanceMatrix.needsUpdate = true;
+    catenaryArmInst.instanceMatrix.needsUpdate = true;
     emblemInst.computeBoundingSphere();
     muralInst.computeBoundingSphere();
     capInst.computeBoundingSphere();
-    group.add(emblemInst, muralInst, capInst);
+    mastInst.computeBoundingSphere();
+    catenaryArmInst.computeBoundingSphere();
+    group.add(emblemInst, muralInst, capInst, mastInst, catenaryArmInst);
 
-    // === B. ANIMATED DHAKA METRO RAIL TRAIN (MRT-6) ===
+    // === A2. ELEVATED MRT-6 STATION CANOPY (Farmgate / Banani Corridor Station) ===
+    const stationSample = spline.samples[22];
+    const stationGroup = new THREE.Group();
+    stationGroup.position.set(
+      stationSample.x + stationSample.rx * viaductOffset,
+      stationSample.y + 8.6,
+      stationSample.z + stationSample.rz * viaductOffset,
+    );
+    stationGroup.rotation.y = Math.atan2(stationSample.tx, stationSample.tz);
+
+    const fasciaTex = createMetroStationFasciaTexture();
+    fasciaTex.anisotropy = maxAnisotropy;
+    texs.push(fasciaTex);
+    const stationRoofMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.4 });
+    const stationGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0f172a,
+      emissive: new THREE.Color(isNightDrive ? 0x38bdf8 : 0x0284c7),
+      emissiveIntensity: isNightDrive ? 0.55 : 0.16,
+      roughness: 0.14,
+      metalness: 0.82,
+      clearcoat: 0.85,
+    });
+    const fasciaMat = new THREE.MeshStandardMaterial({
+      map: fasciaTex,
+      emissiveMap: isNightDrive ? fasciaTex : null,
+      emissive: isNightDrive ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+      emissiveIntensity: isNightDrive ? 0.45 : 0,
+      roughness: 0.35,
+    });
+    mats.push(stationRoofMat, stationGlassMat, fasciaMat);
+
+    const stPlatformGeo = new THREE.BoxGeometry(7.2, 0.6, 32);
+    const stRoofGeo = new THREE.BoxGeometry(8.4, 0.55, 34);
+    const stFasciaGeo = new THREE.BoxGeometry(0.32, 1.35, 33.4);
+    const stRibGeo = new THREE.BoxGeometry(8.8, 0.45, 0.55);
+    const stColGeo = new THREE.BoxGeometry(0.38, 4.6, 0.38);
+    const stScreenGeo = new THREE.BoxGeometry(0.18, 2.2, 31.2);
+    geos.push(stPlatformGeo, stRoofGeo, stFasciaGeo, stRibGeo, stColGeo, stScreenGeo);
+
+    const stPlatform = new THREE.Mesh(stPlatformGeo, viaductConcreteMat);
+    const stRoof = new THREE.Mesh(stRoofGeo, stationRoofMat);
+    stRoof.position.y = 4.9;
+    const stFascia = new THREE.Mesh(stFasciaGeo, fasciaMat);
+    stFascia.position.set(-4.15, 4.4, 0);
+    const stScreen = new THREE.Mesh(stScreenGeo, stationGlassMat);
+    stScreen.position.set(-3.1, 1.5, 0);
+    stationGroup.add(stPlatform, stRoof, stFascia, stScreen);
+
+    for (const rz of [-14, -7, 0, 7, 14]) {
+      const rib = new THREE.Mesh(stRibGeo, viaductSteelMat);
+      rib.position.set(0, 5.25, rz);
+      stationGroup.add(rib);
+      for (const rx of [-3.4, 3.4]) {
+        const col = new THREE.Mesh(stColGeo, viaductSteelMat);
+        col.position.set(rx, 2.5, rz);
+        stationGroup.add(col);
+      }
+    }
+    group.add(stationGroup);
+
+    // === B. ANIMATED DHAKA METRO RAIL TRAIN (MRT-6) WITH SLOPED NOSE CABS & BOGIES ===
+    const metroSideTex = createMetroTrainSideTexture();
+    metroSideTex.anisotropy = maxAnisotropy;
+    texs.push(metroSideTex);
+
     const metroCars: THREE.Group[] = [];
     const carBodyGeo = new THREE.BoxGeometry(2.75, 2.55, 11.4);
-    const carRoofGeo = new THREE.BoxGeometry(2.35, 0.25, 10.9);
-    const carStripeGreenGeo = new THREE.BoxGeometry(2.8, 0.48, 11.42);
-    const carStripeRedGeo = new THREE.BoxGeometry(2.82, 0.24, 11.42);
-    const carWinGeo = new THREE.BoxGeometry(2.81, 0.92, 10.6);
-    const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65, roughness: 0.28 });
-    const carGreenMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.4 });
+    const carNoseGeo = new THREE.CylinderGeometry(0.95, 1.35, 2.3, 4);
+    carNoseGeo.rotateY(Math.PI / 4);
+    carNoseGeo.rotateX(Math.PI / 2);
+    const carRoofGeo = new THREE.BoxGeometry(2.35, 0.28, 10.9);
+    const carBogieGeo = new THREE.BoxGeometry(2.2, 0.45, 2.4);
+    const carLampGeo = new THREE.BoxGeometry(0.55, 0.24, 0.14);
+
+    const carEndMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.68, roughness: 0.26 });
+    const carSideMat = new THREE.MeshStandardMaterial({
+      map: metroSideTex,
+      emissiveMap: isNightDrive ? metroSideTex : null,
+      emissive: isNightDrive ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+      emissiveIntensity: isNightDrive ? 0.35 : 0,
+      metalness: 0.52,
+      roughness: 0.24,
+    });
+    const carGreenMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.38 });
     const carRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
-    const carWinMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 });
-    geos.push(carBodyGeo, carRoofGeo, carStripeGreenGeo, carStripeRedGeo, carWinGeo);
-    mats.push(carBodyMat, carGreenMat, carRedMat, carWinMat);
+    const carBogieMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+    const carHeadMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+    const carTailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    geos.push(carBodyGeo, carNoseGeo, carRoofGeo, carBogieGeo, carLampGeo);
+    mats.push(carEndMat, carSideMat, carGreenMat, carRedMat, carBogieMat, carHeadMat, carTailMat);
 
     const metroCarCount = 4;
     for (let c = 0; c < metroCarCount; c++) {
       const car = new THREE.Group();
-      const body = new THREE.Mesh(carBodyGeo, carBodyMat);
-      body.position.y = 1.28;
+      const body = new THREE.Mesh(carBodyGeo, [
+        carSideMat,
+        carSideMat,
+        carEndMat,
+        carBogieMat,
+        carEndMat,
+        carEndMat,
+      ]);
+      body.position.y = 1.42;
       const roof = new THREE.Mesh(carRoofGeo, carGreenMat);
-      roof.position.y = 2.66;
-      const gStripe = new THREE.Mesh(carStripeGreenGeo, carGreenMat);
-      gStripe.position.y = 0.56;
-      const rStripe = new THREE.Mesh(carStripeRedGeo, carRedMat);
-      rStripe.position.y = 0.88;
-      const wins = new THREE.Mesh(carWinGeo, carWinMat);
-      wins.position.y = 1.65;
-      car.add(body, roof, gStripe, rStripe, wins);
+      roof.position.y = 2.82;
+
+      for (const bz of [-3.6, 3.6]) {
+        const bogie = new THREE.Mesh(carBogieGeo, carBogieMat);
+        bogie.position.set(0, 0.22, bz);
+        car.add(bogie);
+      }
+
+      if (c === 0) {
+        const nose = new THREE.Mesh(carNoseGeo, carEndMat);
+        nose.scale.set(1.25, 1.0, 1.0);
+        nose.position.set(0, 1.38, 6.75);
+        car.add(nose);
+        for (const hx of [-0.65, 0.65]) {
+          const hl = new THREE.Mesh(carLampGeo, carHeadMat);
+          hl.position.set(hx, 0.85, 7.82);
+          car.add(hl);
+        }
+      } else if (c === metroCarCount - 1) {
+        const tailNose = new THREE.Mesh(carNoseGeo, carRedMat);
+        tailNose.scale.set(1.25, 1.0, 1.0);
+        tailNose.rotation.y = Math.PI;
+        tailNose.position.set(0, 1.38, -6.75);
+        car.add(tailNose);
+        for (const tx of [-0.65, 0.65]) {
+          const tl = new THREE.Mesh(carLampGeo, carTailMat);
+          tl.position.set(tx, 0.85, -7.82);
+          car.add(tl);
+        }
+      }
+
+      car.add(body, roof);
       group.add(car);
       metroCars.push(car);
     }
@@ -1292,12 +1951,12 @@ export function buildTrackEnvironment(
     updaters.push((t) => {
       const headProgress = (0.045 + t * 0.016) % 1;
       for (let c = 0; c < metroCarCount; c++) {
-        const p = (headProgress - c * 0.0074 + 1) % 1;
+        const p = (headProgress - c * 0.0076 + 1) % 1;
         const s = spline.getSampleAtProgress(p);
         const car = metroCars[c];
         car.position.set(
           s.x + s.rx * viaductOffset,
-          s.y + 8.72,
+          s.y + 8.74,
           s.z + s.rz * viaductOffset,
         );
         car.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
@@ -1405,23 +2064,25 @@ export function buildTrackEnvironment(
     billboard.rotation.y = Math.atan2(dreamsSample.tx, dreamsSample.tz);
     group.add(billboard);
 
-    // === E2. GLOWING "♥ DHAKA" SIDEWALK MONUMENT SIGN ===
+    // === E2. SCULPTED 3D GLOWING "♥ DHAKA" SIDEWALK MONUMENT + STRIPED DIRECTIONAL POLE SIGN ===
     const loveSample = spline.samples[3];
     const loveTex = createLoveDhakaSignTexture();
     loveTex.anisotropy = maxAnisotropy;
     texs.push(loveTex);
-    const lovePlinthGeo = new THREE.BoxGeometry(0.95, 0.75, 9.6);
-    const loveSignGeo = new THREE.BoxGeometry(0.5, 2.5, 9.2);
-    const lovePlinthMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 });
+    const lovePlinthGeo = new THREE.BoxGeometry(1.15, 0.78, 9.8);
+    const loveSignGeo = new THREE.BoxGeometry(0.54, 2.55, 9.2);
+    const loveHeartGeo = new THREE.BoxGeometry(0.75, 1.35, 1.35);
+    const lovePlinthMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72 });
     const loveSignMat = new THREE.MeshStandardMaterial({
       map: loveTex,
       emissiveMap: loveTex,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: isNightDrive ? 1.4 : 0.75,
-      roughness: 0.3,
+      emissiveIntensity: isNightDrive ? 1.55 : 0.85,
+      roughness: 0.28,
     });
-    geos.push(lovePlinthGeo, loveSignGeo);
-    mats.push(lovePlinthMat, loveSignMat);
+    const loveHeartMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    geos.push(lovePlinthGeo, loveSignGeo, loveHeartGeo);
+    mats.push(lovePlinthMat, loveSignMat, loveHeartMat);
 
     const loveGroup = new THREE.Group();
     const loveOff = -(wallOffset + 2.65);
@@ -1432,58 +2093,145 @@ export function buildTrackEnvironment(
     );
     loveGroup.rotation.y = Math.atan2(loveSample.tx, loveSample.tz);
     const lovePlinth = new THREE.Mesh(lovePlinthGeo, lovePlinthMat);
-    lovePlinth.position.y = 0.38;
+    lovePlinth.position.y = 0.39;
     const loveSign = new THREE.Mesh(loveSignGeo, loveSignMat);
-    loveSign.position.y = 2.0;
-    loveGroup.add(lovePlinth, loveSign);
+    loveSign.position.y = 2.05;
+    const loveHeartRelief = new THREE.Mesh(loveHeartGeo, loveHeartMat);
+    loveHeartRelief.position.set(0.18, 2.05, 2.85);
+    loveHeartRelief.rotation.x = Math.PI / 4;
+    loveGroup.add(lovePlinth, loveSign, loveHeartRelief);
     group.add(loveGroup);
 
-    // === F. HERO LANDMARK TOWER ("BRAC University" / Zone Landmark) & DHAKA TOWERS ===
-    const bldgTex = createDhakaBuildingTexture(activeWeather);
-    bldgTex.anisotropy = maxAnisotropy;
+    // Striped Black/White Pole Directional Sign ("ঢাকা বিশ্ববিদ্যালয় / মতিঝিল / গুলশান")
+    const dirPoleSample = spline.samples[6];
+    const dirSignTex = createVerticalPoleSignTexture();
+    dirSignTex.anisotropy = maxAnisotropy;
+    texs.push(dirSignTex);
+    const dirPoleGeo = new THREE.CylinderGeometry(0.14, 0.18, 6.2, 10);
+    const dirBoardGeo = new THREE.BoxGeometry(0.24, 3.8, 2.1);
+    const dirSignMat = new THREE.MeshStandardMaterial({ map: dirSignTex, roughness: 0.35 });
+    const stripedPoleTex = createStripedCurbTexture('#111827', '#f8fafc', 6);
+    texs.push(stripedPoleTex);
+    const stripedPoleMat = new THREE.MeshStandardMaterial({ map: stripedPoleTex, roughness: 0.5 });
+    geos.push(dirPoleGeo, dirBoardGeo);
+    mats.push(dirSignMat, stripedPoleMat);
+
+    const dirGroup = new THREE.Group();
+    const dirOff = wallOffset + 2.2;
+    dirGroup.position.set(
+      dirPoleSample.x + dirPoleSample.rx * dirOff,
+      dirPoleSample.y + 0.2,
+      dirPoleSample.z + dirPoleSample.rz * dirOff,
+    );
+    dirGroup.rotation.y = Math.atan2(dirPoleSample.tx, dirPoleSample.tz);
+    const dirPole = new THREE.Mesh(dirPoleGeo, stripedPoleMat);
+    dirPole.position.y = 3.1;
+    const dirBoard = new THREE.Mesh(dirBoardGeo, dirSignMat);
+    dirBoard.position.set(0, 4.6, 0);
+    dirBoard.rotation.y = Math.PI * 0.5;
+    dirGroup.add(dirPole, dirBoard);
+    group.add(dirGroup);
+
+    // === F. HERO LANDMARK TOWER ("BRAC University" / Zone Landmark) & MULTI-STYLE DHAKA TOWERS ===
+    const glassSet = createDhakaBuildingFacadeSet(activeWeather, 'glass_curtain');
+    const balconySet = createDhakaBuildingFacadeSet(activeWeather, 'balcony_commercial');
+    const terracottaSet = createDhakaBuildingFacadeSet(activeWeather, 'terracotta_civic');
+    glassSet.map.anisotropy = maxAnisotropy;
+    balconySet.map.anisotropy = maxAnisotropy;
+    terracottaSet.map.anisotropy = maxAnisotropy;
     const landmarkTex = createLandmarkHeaderTexture(
       activeZone?.landmarkBuildingName ?? 'BRAC University',
     );
     landmarkTex.anisotropy = maxAnisotropy;
-    texs.push(bldgTex, landmarkTex);
+    texs.push(
+      glassSet.map,
+      glassSet.roughnessMap,
+      balconySet.map,
+      balconySet.roughnessMap,
+      terracottaSet.map,
+      terracottaSet.roughnessMap,
+      landmarkTex,
+    );
 
     const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
     bldgGeo.translate(0, 0.5, 0);
-    const bldgMat = new THREE.MeshStandardMaterial({
-      map: bldgTex,
-      emissiveMap: isNightDrive ? bldgTex : null,
-      emissive: isNightDrive ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
-      emissiveIntensity: isNightDrive ? 0.45 : 0,
-      roughness: isNightDrive ? 0.35 : isWetDay ? 0.35 : 0.62,
-      metalness: isNightDrive ? 0.4 : isWetDay ? 0.35 : 0.14,
-    });
-    geos.push(bldgGeo);
-    mats.push(bldgMat);
+    const rooftopCapGeo = new THREE.BoxGeometry(0.62, 1, 0.62);
+    rooftopCapGeo.translate(0, 0.5, 0);
+    geos.push(bldgGeo, rooftopCapGeo);
 
+    const makeFacadeMat = (set: { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture }, isGlass: boolean) =>
+      new THREE.MeshStandardMaterial({
+        map: set.map,
+        roughnessMap: set.roughnessMap,
+        emissiveMap: isNightDrive ? set.map : null,
+        emissive: isNightDrive ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+        emissiveIntensity: isNightDrive ? (isGlass ? 0.42 : 0.55) : 0,
+        roughness: isGlass ? 0.55 : 0.86,
+        metalness: isGlass ? (isNightDrive ? 0.58 : 0.48) : 0.14,
+      });
+
+    const glassBldgMat = makeFacadeMat(glassSet, true);
+    const balconyBldgMat = makeFacadeMat(balconySet, false);
+    const terracottaBldgMat = makeFacadeMat(terracottaSet, false);
+    const rooftopMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.35 });
+    mats.push(glassBldgMat, balconyBldgMat, terracottaBldgMat, rooftopMat);
+
+    // Multi-part Composite Hero Landmark Tower (Podium + Glass Shaft + Setback Crown + Header + Beacon)
     const uniSample = spline.samples[13];
     const uniOff = -(wallOffset + 15.5);
-    const uniTower = new THREE.Mesh(bldgGeo, bldgMat);
-    uniTower.position.set(
-      uniSample.x + uniSample.rx * uniOff,
-      -0.35,
-      uniSample.z + uniSample.rz * uniOff,
-    );
-    uniTower.rotation.y = Math.atan2(uniSample.tx, uniSample.tz);
-    uniTower.scale.set(17, 38, 17);
-    group.add(uniTower);
+    const uniX = uniSample.x + uniSample.rx * uniOff;
+    const uniZ = uniSample.z + uniSample.rz * uniOff;
+    const uniYaw = Math.atan2(uniSample.tx, uniSample.tz);
 
-    const uniSignGeo = new THREE.BoxGeometry(15.2, 2.7, 0.55);
-    const uniSignMat = new THREE.MeshStandardMaterial({ map: landmarkTex, roughness: 0.38 });
+    const uniPodium = new THREE.Mesh(bldgGeo, rooftopMat);
+    uniPodium.position.set(uniX, -0.35, uniZ);
+    uniPodium.rotation.y = uniYaw;
+    uniPodium.scale.set(21, 5.5, 21);
+
+    const uniTower = new THREE.Mesh(bldgGeo, glassBldgMat);
+    uniTower.position.set(uniX, 5.15, uniZ);
+    uniTower.rotation.y = uniYaw;
+    uniTower.scale.set(17.5, 34, 17.5);
+
+    const uniCrown = new THREE.Mesh(bldgGeo, rooftopMat);
+    uniCrown.position.set(uniX, 39.15, uniZ);
+    uniCrown.rotation.y = uniYaw;
+    uniCrown.scale.set(11.5, 4.2, 11.5);
+
+    const uniSignGeo = new THREE.BoxGeometry(15.8, 2.8, 15.8);
+    const uniSignMat = new THREE.MeshStandardMaterial({
+      map: landmarkTex,
+      emissiveMap: isNightDrive ? landmarkTex : null,
+      emissive: isNightDrive ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+      emissiveIntensity: isNightDrive ? 0.55 : 0,
+      roughness: 0.35,
+    });
     geos.push(uniSignGeo);
     mats.push(uniSignMat);
-    const uniSign = new THREE.Mesh(uniSignGeo, uniSignMat);
-    uniSign.position.set(uniTower.position.x, 38.9, uniTower.position.z);
-    uniSign.rotation.y = uniTower.rotation.y;
-    group.add(uniSign);
+    const uniSign = new THREE.Mesh(uniSignGeo, [
+      uniSignMat,
+      uniSignMat,
+      rooftopMat,
+      rooftopMat,
+      uniSignMat,
+      uniSignMat,
+    ]);
+    uniSign.position.set(uniX, 40.6, uniZ);
+    uniSign.rotation.y = uniYaw;
+    group.add(uniPodium, uniTower, uniCrown, uniSign);
 
-    const inst = new THREE.InstancedMesh(bldgGeo, bldgMat, propCount);
-    let placed = 0;
-    for (let attempt = 0; attempt < propCount * 6 && placed < propCount; attempt++) {
+    // Distribute skyline across 3 realistic Dhaka facade styles + rooftop penthouses
+    const perStyleCap = Math.ceil(propCount / 3);
+    const styleInsts = [
+      new THREE.InstancedMesh(bldgGeo, glassBldgMat, perStyleCap),
+      new THREE.InstancedMesh(bldgGeo, balconyBldgMat, perStyleCap),
+      new THREE.InstancedMesh(bldgGeo, terracottaBldgMat, perStyleCap),
+    ];
+    const crownInst = new THREE.InstancedMesh(rooftopCapGeo, rooftopMat, propCount);
+    const styleCounts = [0, 0, 0];
+    let crownPlaced = 0;
+
+    for (let attempt = 0; attempt < propCount * 6 && crownPlaced < propCount; attempt++) {
       const s = spline.samples[(attempt * 7) % spline.samples.length];
       const side = attempt % 2 === 0 ? 1 : -1;
       const minClearance = side === 1 ? viaductOffset + 12 : spline.roadWidth * 0.95 + 12;
@@ -1492,37 +2240,58 @@ export function buildTrackEnvironment(
       const pz = s.z + s.rz * side * dist;
       if (isInsideRoad(px, pz)) continue;
 
-      const w = 13 + (placed % 4) * 4;
-      const h = 18 + ((placed * 11) % 36);
-      const d = 13 + ((placed * 3) % 5) * 3;
+      const styleIdx = crownPlaced % 3;
+      const sCount = styleCounts[styleIdx];
+      if (sCount >= perStyleCap) continue;
+
+      const w = 13 + (crownPlaced % 4) * 4;
+      const h = 19 + ((crownPlaced * 11) % 38);
+      const d = 13 + ((crownPlaced * 3) % 5) * 3;
+      const yaw = Math.atan2(s.tx, s.tz);
       dummy.position.set(px, -0.35, pz);
-      dummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
-      inst.setMatrixAt(placed, dummy.matrix);
-      colorHelper.setHSL(0.57 + (placed % 4) * 0.02, 0.18, 0.8 + (placed % 3) * 0.05);
-      inst.setColorAt(placed, colorHelper);
-      placed++;
-    }
-    inst.count = placed;
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    group.add(inst);
+      styleInsts[styleIdx].setMatrixAt(sCount, dummy.matrix);
+      colorHelper.setHSL(0.56 + (crownPlaced % 4) * 0.02, 0.1, 0.88 + (crownPlaced % 3) * 0.04);
+      styleInsts[styleIdx].setColorAt(sCount, colorHelper);
+      styleCounts[styleIdx]++;
 
-    // === G. LUSH ROADSIDE DHAKA TREES ===
+      dummy.position.set(px, h - 0.35, pz);
+      dummy.scale.set(w, 2.8 + (crownPlaced % 3) * 1.4, d);
+      dummy.updateMatrix();
+      crownInst.setMatrixAt(crownPlaced, dummy.matrix);
+      crownPlaced++;
+    }
+    styleInsts.forEach((instMesh, i) => {
+      instMesh.count = styleCounts[i];
+      instMesh.instanceMatrix.needsUpdate = true;
+      if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
+      instMesh.computeBoundingSphere();
+      group.add(instMesh);
+    });
+    crownInst.count = crownPlaced;
+    crownInst.instanceMatrix.needsUpdate = true;
+    crownInst.computeBoundingSphere();
+    group.add(crownInst);
+
+    // === G. LUSH 2-TIER ROADSIDE DHAKA TREES ===
     const treeCount = preset === 'LOW' ? 56 : preset === 'MEDIUM' ? 96 : 140;
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.36, 4.4, 6);
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 4.4, 6);
     trunkGeo.translate(0, 2.2, 0);
-    const treeCanopyGeo = new THREE.DodecahedronGeometry(3.4, 1);
-    treeCanopyGeo.translate(0, 6.2, 0);
+    const treeLowerGeo = new THREE.DodecahedronGeometry(3.2, 1);
+    treeLowerGeo.translate(0, 5.5, 0);
+    const treeUpperGeo = new THREE.DodecahedronGeometry(2.35, 1);
+    treeUpperGeo.translate(0.55, 7.6, -0.35);
     const treeTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 });
     const treeLeafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.82 });
-    geos.push(trunkGeo, treeCanopyGeo);
-    mats.push(treeTrunkMat, treeLeafMat);
+    const treeCrownMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.78 });
+    geos.push(trunkGeo, treeLowerGeo, treeUpperGeo);
+    mats.push(treeTrunkMat, treeLeafMat, treeCrownMat);
 
     const treeTrunks = new THREE.InstancedMesh(trunkGeo, treeTrunkMat, treeCount);
-    const treeLeaves = new THREE.InstancedMesh(treeCanopyGeo, treeLeafMat, treeCount);
+    const treeLowers = new THREE.InstancedMesh(treeLowerGeo, treeLeafMat, treeCount);
+    const treeUppers = new THREE.InstancedMesh(treeUpperGeo, treeCrownMat, treeCount);
     let tPlaced = 0;
     for (let attempt = 0; attempt < treeCount * 4 && tPlaced < treeCount; attempt++) {
       const s = spline.samples[(attempt * 3) % spline.samples.length];
@@ -1537,31 +2306,38 @@ export function buildTrackEnvironment(
       dummy.scale.setScalar(0.85 + (tPlaced % 5) * 0.12);
       dummy.updateMatrix();
       treeTrunks.setMatrixAt(tPlaced, dummy.matrix);
-      treeLeaves.setMatrixAt(tPlaced, dummy.matrix);
+      treeLowers.setMatrixAt(tPlaced, dummy.matrix);
+      treeUppers.setMatrixAt(tPlaced, dummy.matrix);
       colorHelper.setHSL(0.32 + (tPlaced % 4) * 0.025, 0.52, 0.25 + (tPlaced % 3) * 0.05);
-      treeLeaves.setColorAt(tPlaced, colorHelper);
+      treeLowers.setColorAt(tPlaced, colorHelper);
       tPlaced++;
     }
     treeTrunks.count = tPlaced;
-    treeLeaves.count = tPlaced;
+    treeLowers.count = tPlaced;
+    treeUppers.count = tPlaced;
     treeTrunks.instanceMatrix.needsUpdate = true;
-    treeLeaves.instanceMatrix.needsUpdate = true;
-    if (treeLeaves.instanceColor) treeLeaves.instanceColor.needsUpdate = true;
+    treeLowers.instanceMatrix.needsUpdate = true;
+    treeUppers.instanceMatrix.needsUpdate = true;
+    if (treeLowers.instanceColor) treeLowers.instanceColor.needsUpdate = true;
     treeTrunks.computeBoundingSphere();
-    treeLeaves.computeBoundingSphere();
-    group.add(treeTrunks, treeLeaves);
+    treeLowers.computeBoundingSphere();
+    treeUppers.computeBoundingSphere();
+    group.add(treeTrunks, treeLowers, treeUppers);
 
-    // === H. TWIN-ARM BOULEVARD STREETLAMPS ===
+    // === H. TWIN-ARM BOULEVARD STREETLAMPS WITH STRIPED PLINTHS & WARM GLOW CONES ===
     const poleCount = 44;
-    const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 8.6, 6);
+    const plinthGeo = new THREE.CylinderGeometry(0.24, 0.28, 1.35, 8);
+    plinthGeo.translate(0, 0.675, 0);
+    const poleGeo = new THREE.CylinderGeometry(0.1, 0.15, 8.6, 6);
     poleGeo.translate(0, 4.3, 0);
-    const armGeo = new THREE.BoxGeometry(3.1, 0.12, 0.14);
-    const lampHeadGeo = new THREE.BoxGeometry(0.55, 0.14, 0.32);
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.78, roughness: 0.3 });
+    const armGeo = new THREE.BoxGeometry(3.2, 0.12, 0.14);
+    const lampHeadGeo = new THREE.BoxGeometry(0.62, 0.14, 0.34);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.78, roughness: 0.28 });
     const lampMat = new THREE.MeshBasicMaterial({ color: isWetDay ? 0xf8fafc : 0xfde68a });
-    geos.push(poleGeo, armGeo, lampHeadGeo);
+    geos.push(plinthGeo, poleGeo, armGeo, lampHeadGeo);
     mats.push(poleMat, lampMat);
 
+    const plinthInst = new THREE.InstancedMesh(plinthGeo, stripedPoleMat, poleCount);
     const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, poleCount);
     const armInst = new THREE.InstancedMesh(armGeo, poleMat, poleCount);
     const lampInst = new THREE.InstancedMesh(lampHeadGeo, lampMat, poleCount * 2);
@@ -1578,32 +2354,65 @@ export function buildTrackEnvironment(
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
+      plinthInst.setMatrixAt(i, dummy.matrix);
       poleInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(px, s.y + 8.55, pz);
       dummy.updateMatrix();
       armInst.setMatrixAt(i, dummy.matrix);
 
-      for (const armEnd of [-1.45, 1.45]) {
+      for (const armEnd of [-1.48, 1.48]) {
         dummy.position.set(px + s.rx * armEnd, s.y + 8.52, pz + s.rz * armEnd);
         dummy.updateMatrix();
         lampInst.setMatrixAt(i * 2 + (armEnd > 0 ? 1 : 0), dummy.matrix);
       }
     }
+    plinthInst.instanceMatrix.needsUpdate = true;
     poleInst.instanceMatrix.needsUpdate = true;
     armInst.instanceMatrix.needsUpdate = true;
     lampInst.instanceMatrix.needsUpdate = true;
+    plinthInst.computeBoundingSphere();
     poleInst.computeBoundingSphere();
     armInst.computeBoundingSphere();
     lampInst.computeBoundingSphere();
-    group.add(poleInst, armInst, lampInst);
+    group.add(plinthInst, poleInst, armInst, lampInst);
 
-    // === I. SCENIC ROADSIDE GREEN CNGs, RED "ঢাকা পরিবহন" BUSES & WHITE SEDANS ===
+    if (!isWetDay) {
+      const glowConeGeo = new THREE.ConeGeometry(2.8, 7.6, 8, 1, true);
+      glowConeGeo.translate(0, -3.8, 0);
+      const glowConeMat = new THREE.MeshBasicMaterial({
+        color: isNightDrive ? 0xfbbf24 : 0xf59e0b,
+        transparent: true,
+        opacity: isNightDrive ? 0.1 : 0.06,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      geos.push(glowConeGeo);
+      mats.push(glowConeMat);
+      const glowInst = new THREE.InstancedMesh(glowConeGeo, glowConeMat, poleCount);
+      for (let i = 0; i < poleCount; i++) {
+        const s = spline.samples[Math.floor((i / poleCount) * spline.samples.length)];
+        const side = i % 2 === 0 ? 1 : -1;
+        const offset = side === 1 ? wallOffset + 1.65 : -(wallOffset + 1.65);
+        dummy.position.set(s.x + s.rx * offset, s.y + 8.45, s.z + s.rz * offset);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        glowInst.setMatrixAt(i, dummy.matrix);
+      }
+      glowInst.instanceMatrix.needsUpdate = true;
+      glowInst.computeBoundingSphere();
+      group.add(glowInst);
+    }
+
+    // === I. SCENIC GREEN CNGs, RED "ঢাকা পরিবহন" BUSES, MOTORCYCLES & WHITE SEDANS ===
     const cngRearTex = createDhakaCngRearTexture();
     const busRearTex = createDhakaBusRearTexture();
+    const busSideTex = createDhakaBusSideTexture();
     cngRearTex.anisotropy = maxAnisotropy;
     busRearTex.anisotropy = maxAnisotropy;
-    texs.push(cngRearTex, busRearTex);
+    busSideTex.anisotropy = maxAnisotropy;
+    texs.push(cngRearTex, busRearTex, busSideTex);
 
     const cngPlacements = [
       { idx: 4, side: -1, offset: wallOffset + 2.15 },
@@ -1628,7 +2437,7 @@ export function buildTrackEnvironment(
     ];
     for (const cfg of busPlacements) {
       const s = spline.samples[cfg.idx];
-      const bus = createDhakaBusMesh(geos, mats, busRearTex);
+      const bus = createDhakaBusMesh(geos, mats, busRearTex, busSideTex);
       bus.position.set(
         s.x + s.rx * cfg.side * cfg.offset,
         s.y + 0.22,
@@ -1637,6 +2446,49 @@ export function buildTrackEnvironment(
       bus.rotation.y = Math.atan2(s.tx, s.tz);
       group.add(bus);
     }
+
+    // Commuter Motorcycles & Riders parked/cruising along Dhaka boulevard shoulders
+    const motoColors = [0xdc2626, 0x0284c7, 0x059669, 0x1e293b];
+    for (let m = 0; m < 4; m++) {
+      const s = spline.samples[(5 + m * 9) % spline.samples.length];
+      const side = m % 2 === 0 ? 1 : -1;
+      const moto = createDhakaMotoMesh(geos, mats, motoColors[m]);
+      const off = wallOffset + 1.85;
+      moto.position.set(s.x + s.rx * side * off, s.y + 0.22, s.z + s.rz * side * off);
+      moto.rotation.y = Math.atan2(s.tx, s.tz);
+      group.add(moto);
+    }
+
+    // Subtle moving outer-shoulder commuter convoy (outside racing tarmac so zero interference)
+    const liveBus = createDhakaBusMesh(geos, mats, busRearTex, busSideTex);
+    const liveCng = createDhakaCngMesh(geos, mats, cngRearTex);
+    const liveMoto = createDhakaMotoMesh(geos, mats, 0xdc2626);
+    group.add(liveBus, liveCng, liveMoto);
+    updaters.push((t) => {
+      const busSample = spline.getSampleAtProgress((0.02 + t * 0.008) % 1);
+      liveBus.position.set(
+        busSample.x - busSample.rx * (wallOffset + 2.55),
+        busSample.y + 0.22,
+        busSample.z - busSample.rz * (wallOffset + 2.55),
+      );
+      liveBus.rotation.y = Math.atan2(busSample.tx, busSample.tz);
+
+      const cngSample = spline.getSampleAtProgress((0.065 + t * 0.011) % 1);
+      liveCng.position.set(
+        cngSample.x + cngSample.rx * (wallOffset + 2.05),
+        cngSample.y + 0.22,
+        cngSample.z + cngSample.rz * (wallOffset + 2.05),
+      );
+      liveCng.rotation.y = Math.atan2(cngSample.tx, cngSample.tz);
+
+      const motoSample = spline.getSampleAtProgress((0.085 + t * 0.014) % 1);
+      liveMoto.position.set(
+        motoSample.x - motoSample.rx * (wallOffset + 1.95),
+        motoSample.y + 0.22,
+        motoSample.z - motoSample.rz * (wallOffset + 1.95),
+      );
+      liveMoto.rotation.y = Math.atan2(motoSample.tx, motoSample.tz);
+    });
 
     // === J. AUTHENTIC 3D DHAKA CITY ARCHITECTURAL LANDMARKS AROUND ALL ZONES ===
     const placeTrackLandmark = (
@@ -1656,7 +2508,6 @@ export function buildTrackEnvironment(
       group.add(meshGroup);
     };
 
-    // Feature the user's selected Dhaka Zone landmark prominently near the start straightaway
     const selectedZoneId = activeZone?.zoneId ?? 'banani';
     if (selectedZoneId === 'dhanmondi') {
       placeTrackLandmark(16, -1, wallOffset + 34, buildJatiyaSangsadBhaban(geos, mats, isNightDrive), Math.PI * 0.5);
@@ -1671,11 +2522,9 @@ export function buildTrackEnvironment(
     } else if (selectedZoneId === 'uttara') {
       placeTrackLandmark(16, -1, wallOffset + 40, buildMirpurCricketStadium(geos, mats, isNightDrive));
     } else {
-      // Banani default showcases Shaheed Minar + Martyrs Memorial plaza beyond BRAC University
       placeTrackLandmark(16, -1, wallOffset + 26, buildShaheedMinarMonument(geos, mats), Math.PI * 0.5);
     }
 
-    // Populate the remaining real Dhaka landmarks across every district around the circuit loop
     placeTrackLandmark(45, -1, wallOffset + 38, buildAirportTerminalAndJet(geos, mats, isNightDrive), Math.PI * 0.5);
     placeTrackLandmark(76, -1, wallOffset + 34, buildHatirjheelArchBridge(geos, mats, 46, isNightDrive), Math.PI * 0.5);
     placeTrackLandmark(106, -1, wallOffset + 42, buildMirpurCricketStadium(geos, mats, isNightDrive));
@@ -1686,12 +2535,12 @@ export function buildTrackEnvironment(
     placeTrackLandmark(232, -1, wallOffset + 24, buildShaheedMinarMonument(geos, mats), Math.PI * 0.5);
 
     const sedanPlacements = [
-      { idx: 6, side: 1, offset: wallOffset + 2.15 },
-      { idx: 15, side: 1, offset: wallOffset + 2.15 },
+      { idx: 6, side: 1, offset: wallOffset + 2.15, color: 0xf8fafc },
+      { idx: 15, side: 1, offset: wallOffset + 2.15, color: 0xcbd5e1 },
     ];
     for (const cfg of sedanPlacements) {
       const s = spline.samples[cfg.idx];
-      const sedan = createDhakaSedanMesh(geos, mats);
+      const sedan = createDhakaSedanMesh(geos, mats, cfg.color);
       sedan.position.set(
         s.x + s.rx * cfg.side * cfg.offset,
         s.y + 0.22,

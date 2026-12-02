@@ -47,6 +47,29 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
   const [opponents, setOpponents] = useState(3);
   const [laps, setLaps] = useState(3);
   const [mapImageError, setMapImageError] = useState(false);
+  const [weatherPreviewError, setWeatherPreviewError] = useState(false);
+
+  const weatherMeta = useMemo(() => {
+    if (weather === 'golden_sunset') {
+      return {
+        src: '/assets/aistudio/Dhaka_Sunset_Metro_Drive_88ef6334.png',
+        title: 'Golden Sunset · Overbridge & Boulevard Glow',
+        caption: 'Warm golden-hour haze, amber streetlamps & Metro viaduct shadow relief',
+      };
+    }
+    if (weather === 'night_drive') {
+      return {
+        src: '/assets/aistudio/Night_Drive_Through_Dhaka_in_a_Sports_Car_2e7903de.png',
+        title: 'Night Drive · ♥ DHAKA & Illuminated Skyline',
+        caption: 'Midnight reflections, illuminated high-rises & commuter traffic headlights',
+      };
+    }
+    return {
+      src: '/assets/aistudio/Dhaka_Street_Racing_Showdown_51f14788.png',
+      title: 'Daylight Wet · Glossy Tarmac & MRT-6 Corridor',
+      caption: 'Wet asphalt mirror sheen, glass towers, CNG & Dhaka Paribahan convoy',
+    };
+  }, [weather]);
 
   const selectedZone: DhakaLocationZone = useMemo(
     () => DHAKA_ZONES.find((z) => z.zoneId === selectedZoneId) ?? DHAKA_ZONES[0],
@@ -62,6 +85,7 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
     setSelectedZoneId(zone.zoneId);
     setSelectedPinId(zone.zoneId);
     setWeather(zone.defaultWeather);
+    setWeatherPreviewError(false);
   };
 
   const handleSelectPin = (pin: DhakaMapPin) => {
@@ -70,6 +94,7 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
     const matched = DHAKA_ZONES.find((z) => z.zoneId === pin.zoneId);
     if (matched) {
       setWeather(matched.defaultWeather);
+      setWeatherPreviewError(false);
     }
   };
 
@@ -280,15 +305,36 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
 
               <div className="h-px bg-white/10" />
 
-              {/* Sky & Road Surface Selector */}
+              {/* Sky & Road Surface Selector + Live Visual Preview */}
               <div>
                 <div className="mb-2 text-xs font-semibold text-slate-300">
                   Atmosphere & Road Surface
                 </div>
+                <div className="relative mb-2.5 aspect-[16/7] w-full overflow-hidden rounded-lg border border-white/10 bg-[#0b0e16]">
+                  {!weatherPreviewError ? (
+                    <img
+                      src={weatherMeta.src}
+                      alt={weatherMeta.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => setWeatherPreviewError(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="h-full w-full bg-gradient-to-r from-[#0f172a] via-[#1e293b] to-[#0f172a]" />
+                  )}
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
+                  <div className="absolute inset-x-3 bottom-2">
+                    <div className="text-xs font-bold text-white">{weatherMeta.title}</div>
+                    <div className="truncate text-[11px] text-slate-300">{weatherMeta.caption}</div>
+                  </div>
+                </div>
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => setWeather('daylight_wet')}
+                    onClick={() => {
+                      setWeather('daylight_wet');
+                      setWeatherPreviewError(false);
+                    }}
                     className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                       weather === 'daylight_wet'
                         ? 'border-sky-400 bg-sky-500/20 text-white'
@@ -300,7 +346,10 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setWeather('golden_sunset')}
+                    onClick={() => {
+                      setWeather('golden_sunset');
+                      setWeatherPreviewError(false);
+                    }}
                     className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                       weather === 'golden_sunset'
                         ? 'border-amber-400 bg-amber-500/20 text-white'
@@ -312,7 +361,10 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setWeather('night_drive')}
+                    onClick={() => {
+                      setWeather('night_drive');
+                      setWeatherPreviewError(false);
+                    }}
                     className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                       weather === 'night_drive'
                         ? 'border-indigo-400 bg-indigo-500/25 text-white'
