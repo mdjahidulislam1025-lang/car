@@ -5,6 +5,7 @@ import {
   CAREER_CHALLENGES,
   DEFAULT_PAINT,
   DEFAULT_UPGRADES,
+  DHAKA_TAXI_STOPS,
   DHAKA_ZONES,
   OPEN_WORLD_CITIES,
   OPEN_WORLD_LOCATIONS,
@@ -12,17 +13,22 @@ import {
   TRACK_CATALOG,
   VEHICLE_CATALOG,
   computeEffectiveVehicleSpecs,
+  computeTaxiFareMultiplier,
 } from '@street-racing/game-config';
 import {
   OpenWorldRoadNetwork,
   RapierCollisionBridge,
+  RoadGraphNavigator,
   TrackSpline,
+  canEnterVehicle,
   clamp,
   computeAIControlInput,
   createInitialTrafficPool,
   damp,
+  findSafeExitTransform,
   normalizeAngle,
   resolveCarCollisions,
+  stepCharacterPhysics,
   stepOpenWorldTraffic,
   stepOpenWorldVehiclePhysics,
   stepPoliceUnits,
@@ -33,17 +39,27 @@ import {
 import type {
   AIDifficulty,
   CameraViewMode,
+  CharacterState,
+  ControlTargetMode,
+  DhakaTaxiStop,
   DhakaWeatherPreset,
   DhakaZoneId,
   GhostSample,
   GraphicsPreset,
+  LifeSimulatorHudState,
   MultiplayerCarSnapshot,
+  NavigationRouteMode,
   OpenWorldCityId,
   OpenWorldLocation,
   OpenWorldWeatherMode,
   RaceMode,
   RaceTelemetrySnapshot,
+  SaveGameSnapshot,
+  ShowcaseAnglePreset,
+  TaxiTelemetryState,
+  TaxiTripSummary,
   TrackDefinition,
+  TurnSignalState,
   VehicleCatalogEntry,
   VehicleControlInput,
   VehiclePaintConfig,
@@ -55,13 +71,25 @@ import {
   type ProceduralVehicleRig,
 } from '@street-racing/vehicle-system';
 import { RacingAudioEngine } from './audio';
+import { NavigationVoiceManager } from './navigationVoice';
+import { createCharacterRig, type CharacterRig } from './characterRig';
+import {
+  createDhakaTaxiScene,
+  type DhakaTaxiSceneHandle,
+} from './dhakaTaxiWorld';
 import { buildTrackEnvironment, type BuiltTrackEnvironment } from './environments';
 import {
   buildOpenWorldEnvironment,
   type OpenWorldEnvironmentHandle,
 } from './openWorld';
+import {
+  TaxiLifeManager,
+  type TaxiLifeCompletionEvent,
+} from './taxiLifeManager';
 
 export { preloadTrackAssets } from './assetManifest';
+export { NavigationVoiceManager } from './navigationVoice';
+export type { TaxiLifeCompletionEvent } from './taxiLifeManager';
 
 export interface StartRaceOptions {
   mode: RaceMode;
@@ -96,6 +124,8 @@ export interface StartOpenWorldOptions {
   autoTimeCycle?: boolean;
   initialWantedLevel?: number;
   mode?: RaceMode;
+  startOnFoot?: boolean;
+  restoredSave?: SaveGameSnapshot | null;
 }
 
 export interface EngineCallbacks {
@@ -110,6 +140,10 @@ export interface EngineCallbacks {
   onMultiplayerInput?: (input: VehicleControlInput) => void;
   onOpenWorldMapToggle?: () => void;
   onOpenWorldDiscovery?: (loc: OpenWorldLocation, bonusCredits: number) => void;
+  onTaxiTripComplete?: (summary: TaxiTripSummary) => void;
+  onOpenWorldTaxiTripComplete?: (event: TaxiLifeCompletionEvent) => void;
+  onLifeInteractionToast?: (message: string) => void;
+  onPhoneToggle?: () => void;
 }
 
 // Pre-allocated scratch math helpers (Zero GC inside render loop)
@@ -149,6 +183,11 @@ export class StreetRacingEngine {
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
   private graphicsPreset: GraphicsPreset;
+  private configuredGraphicsPreset: GraphicsPreset;
+  private autoQualityScaling = true;
+  private autoQualityLowFpsSec = 0;
+  private autoQualityHighFpsSec = 0;
+  private appliedShadowMapSize = 1024;
   private audio = new RacingAudioEngine();
 
   private frameId = 0;
@@ -169,15 +208,28 @@ export class StreetRacingEngine {
   private sceneMode: 'showcase' | 'race' = 'showcase';
   private showcaseGroup = new THREE.Group();
   private showcaseRig: ProceduralVehicleRig | null = null;
+  private showcaseFloorMat: THREE.MeshStandardMaterial | null = null;
+  private showcaseHeadPoolMat: THREE.MeshBasicMaterial | null = null;
+  private showcaseEnv: 'studio' | 'night' | 'rain' = 'studio';
+  private showcaseLightState = {
+    headlights: true,
+    braking: false,
+    reversing: false,
+    hazard: false,
+  };
   private showcaseYaw = 0.58;
   private showcaseTargetYaw = 0.58;
   private showcasePitch = 0.14;
   private showcaseTargetPitch = 0.14;
   private showcaseDist = 5.4;
+  private showcaseTargetDist = 5.4;
   private showcaseInteractive = false;
   private isDragging = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private activeTouchPointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDistance = 0;
+  private pinchStartZoom = 5.4;
 
   // Race state
   private raceGroup = new THREE.Group();
@@ -230,6 +282,50 @@ export class StreetRacingEngine {
   private lightningFlashIntensity = 0;
   private lastPlayerGear = 0;
 
+  // Dhaka City Taxi Mode State
+  private taxiScene: DhakaTaxiSceneHandle | null = null;
+  private taxiPhase: 'to_pickup' | 'on_trip' | 'trip_complete' = 'to_pickup';
+  private taxiPickupStop: DhakaTaxiStop = DHAKA_TAXI_STOPS[0];
+  private taxiDropoffStop: DhakaTaxiStop = DHAKA_TAXI_STOPS[2];
+  private taxiPickupPos = { x: 0, y: 0, z: 0, heading: 0 };
+  private taxiDropoffPos = { x: 0, y: 0, z: 0 };
+  private taxiBoardingSec = 0;
+  private taxiTripTimeMs = 0;
+  private taxiTripDistanceM = 0;
+  private taxiTipTaka = 45;
+  private taxiFareMultiplier = 1;
+  private taxiTripsCompleted = 0;
+  private taxiShiftEarningsTaka = 0;
+  private taxiCompleteTimer = 0;
+  private taxiLastTripSummary: TaxiTripSummary | null = null;
+  private taxiLastPlayerX = 0;
+  private taxiLastPlayerZ = 0;
+
+  // Phase 1 Open-World Life & Taxi Business State
+  private controlMode: ControlTargetMode = 'driving';
+  private characterState: CharacterState = {
+    x: -565,
+    y: 0,
+    z: -439,
+    heading: Math.PI,
+    speedMs: 0,
+    motionState: 'idle',
+    outfitColor: '#f59e0b',
+  };
+  private characterRig: CharacterRig | null = null;
+  private passengerRig: CharacterRig | null = null;
+  private openWorldNavigator: RoadGraphNavigator | null = null;
+  private taxiLifeManager: TaxiLifeManager | null = null;
+  private navVoice = new NavigationVoiceManager({ audio: this.audio });
+  private routePreference: NavigationRouteMode = 'fastest';
+  private openWorldFuelPct = 100;
+  private readonly fuelCapacityLiters = 62;
+  private pickupBeaconRing: THREE.Mesh | null = null;
+  private dropoffBeaconRing: THREE.Mesh | null = null;
+  private charTouchInput = { moveX: 0, moveY: 0, sprint: false };
+  private onFootCamYaw = Math.PI * 0.5;
+  private lastCollisionIntensity = 0;
+
   // Ghost recording & playback (Time Trial)
   private ghostPlayback: GhostSample[] = [];
   private ghostRig: ProceduralVehicleRig | null = null;
@@ -249,6 +345,11 @@ export class StreetRacingEngine {
   // Camera & Controls
   private cameraMode: CameraViewMode = 'chase';
   private cameraShake = 0;
+  private speedAccelOffset = 0;
+  private prevPlayerSpeedMs = 0;
+  private lookBackHeld = false;
+  private turnSignal: TurnSignalState = 'off';
+  private turnSignalWasSteering = false;
   private steeringSensitivity = 1.0;
   private heldKeys = new Set<string>();
   private touchControls = {
@@ -276,7 +377,9 @@ export class StreetRacingEngine {
     this.container = container;
     this.callbacks = callbacks;
     this.isSoftwareGl = detectIsSoftwareGl();
-    this.graphicsPreset = initialPreset ?? getRecommendedGraphicsPreset();
+    const resolvedPreset = initialPreset ?? getRecommendedGraphicsPreset();
+    this.graphicsPreset = resolvedPreset;
+    this.configuredGraphicsPreset = resolvedPreset;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#090a0d');
@@ -429,6 +532,7 @@ export class StreetRacingEngine {
       roughness: 0.24,
       metalness: 0.58,
     });
+    this.showcaseFloorMat = floorMat;
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.receiveShadow = true;
     this.showcaseGroup.add(floor);
@@ -455,6 +559,7 @@ export class StreetRacingEngine {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    this.showcaseHeadPoolMat = headPoolMat;
     const headPool = new THREE.Mesh(headPoolGeo, headPoolMat);
     headPool.position.set(0, 0.025, 3.3);
     this.showcaseGroup.add(headPool);
@@ -482,27 +587,28 @@ export class StreetRacingEngine {
     outerRing.position.y = 0.015;
     this.showcaseGroup.add(outerRing);
 
-    // Distant Trackside "STREET RACING" Billboard & "RACE · DRIVE · WIN" Gantry
+    // Distant Dhaka City Taxi "JAHID CAR" Billboard & Gantry
     const bannerCanvas = document.createElement('canvas');
     bannerCanvas.width = 512;
     bannerCanvas.height = 192;
     const bCtx = bannerCanvas.getContext('2d')!;
     bCtx.fillStyle = '#090b10';
     bCtx.fillRect(0, 0, 512, 192);
-    bCtx.strokeStyle = '#334155';
+    bCtx.strokeStyle = '#10b981';
     bCtx.lineWidth = 6;
     bCtx.strokeRect(4, 4, 504, 184);
     for (let r = 0; r < 6; r++) {
       for (let c = 0; c < 4; c++) {
-        bCtx.fillStyle = (r + c) % 2 === 0 ? '#e2e8f0' : '#111827';
+        bCtx.fillStyle = (r + c) % 2 === 0 ? '#facc15' : '#111827';
         bCtx.fillRect(390 + c * 28, 12 + r * 28, 26, 26);
       }
     }
-    bCtx.font = 'italic 900 58px "Arial Black", sans-serif';
-    bCtx.fillStyle = '#f8fafc';
-    bCtx.fillText('STREET', 26, 78);
-    bCtx.fillStyle = '#ef4444';
-    bCtx.fillText('RACING', 44, 148);
+    bCtx.font = '900 46px "Arial Black", sans-serif';
+    bCtx.fillStyle = '#facc15';
+    bCtx.fillText('JAHID CAR', 26, 78);
+    bCtx.font = 'bold 34px Arial, sans-serif';
+    bCtx.fillStyle = '#34d399';
+    bCtx.fillText('DHAKA CITY TAXI', 28, 138);
     const bannerTex = new THREE.CanvasTexture(bannerCanvas);
     bannerTex.colorSpace = THREE.SRGBColorSpace;
     bannerTex.anisotropy = anisotropy;
@@ -521,11 +627,11 @@ export class StreetRacingEngine {
     const gaCtx = gantryCanvas.getContext('2d')!;
     gaCtx.fillStyle = '#0b0d12';
     gaCtx.fillRect(0, 0, 512, 96);
-    gaCtx.font = 'bold 34px Arial, sans-serif';
+    gaCtx.font = 'bold 28px Arial, sans-serif';
     gaCtx.fillStyle = '#f8fafc';
     gaCtx.textAlign = 'center';
     gaCtx.textBaseline = 'middle';
-    gaCtx.fillText('RACE  •  DRIVE  •  WIN', 256, 48);
+    gaCtx.fillText('PICK UP  •  DRIVE DHAKA  •  EARN ৳', 256, 48);
     const gantryTex = new THREE.CanvasTexture(gantryCanvas);
     gantryTex.colorSpace = THREE.SRGBColorSpace;
 
@@ -573,28 +679,81 @@ export class StreetRacingEngine {
   }
 
   private applyQualityToRenderer(): void {
+    const maxDpr = window.devicePixelRatio || 1;
     const dprCap =
       this.isSoftwareGl || this.graphicsPreset === 'LOW'
         ? 1.0
         : this.graphicsPreset === 'MEDIUM'
-          ? 1.4
-          : Math.min(window.devicePixelRatio || 1, 2);
+          ? Math.min(maxDpr, 1.35)
+          : this.graphicsPreset === 'HIGH'
+            ? Math.min(maxDpr, 1.75)
+            : Math.min(maxDpr, 2.0);
     this.renderer.setPixelRatio(dprCap);
     this.renderer.setSize(
       this.container.clientWidth || window.innerWidth,
       this.container.clientHeight || window.innerHeight,
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.graphicsPreset !== 'LOW';
+    const shadowsEnabled = !this.isSoftwareGl && this.graphicsPreset !== 'LOW';
+    this.renderer.shadowMap.enabled = shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const desiredShadowSize =
+      this.graphicsPreset === 'ULTRA'
+        ? 2048
+        : this.graphicsPreset === 'HIGH'
+          ? 1536
+          : 1024;
+    if (shadowsEnabled && this.keyLight && desiredShadowSize !== this.appliedShadowMapSize) {
+      this.appliedShadowMapSize = desiredShadowSize;
+      this.keyLight.shadow.mapSize.set(desiredShadowSize, desiredShadowSize);
+      if (this.keyLight.shadow.map) {
+        this.keyLight.shadow.map.dispose();
+        this.keyLight.shadow.map = null;
+      }
+    }
   }
 
   public setGraphicsPreset(preset: GraphicsPreset): void {
+    this.configuredGraphicsPreset = preset;
     this.graphicsPreset = preset;
+    this.autoQualityLowFpsSec = 0;
+    this.autoQualityHighFpsSec = 0;
     this.applyQualityToRenderer();
+    this.emitTelemetry();
+  }
+
+  public setAutoQualityScaling(enabled: boolean): void {
+    this.autoQualityScaling = enabled;
+    if (!enabled && this.graphicsPreset !== this.configuredGraphicsPreset) {
+      this.graphicsPreset = this.configuredGraphicsPreset;
+      this.autoQualityLowFpsSec = 0;
+      this.autoQualityHighFpsSec = 0;
+      this.applyQualityToRenderer();
+    }
+    this.emitTelemetry();
   }
 
   public setAudioMuted(muted: boolean): void {
     this.audio.setMuted(muted);
+    this.navVoice.configure({ muted });
+  }
+
+  public setNavigationSettings(patch: {
+    routeMode?: NavigationRouteMode;
+    voiceEnabled?: boolean;
+    voiceVolume?: number;
+  }): void {
+    if (patch.routeMode) {
+      this.routePreference = patch.routeMode;
+      this.taxiLifeManager?.setRouteMode(patch.routeMode);
+    }
+    if (patch.voiceEnabled !== undefined || patch.voiceVolume !== undefined) {
+      this.navVoice.configure({
+        enabled: patch.voiceEnabled,
+        volume: patch.voiceVolume,
+      });
+    }
+    this.emitTelemetry();
   }
 
   public setCameraMode(mode: CameraViewMode): void {
@@ -603,11 +762,126 @@ export class StreetRacingEngine {
   }
 
   public cycleCameraMode(): CameraViewMode {
-    const order: CameraViewMode[] = ['chase', 'cockpit', 'far', 'hood', 'bumper'];
+    const order: CameraViewMode[] = ['chase', 'cockpit', 'rear', 'far', 'hood', 'bumper'];
     const idx = order.indexOf(this.cameraMode);
     this.cameraMode = order[(idx + 1) % order.length];
     this.callbacks.onCameraModeChange?.(this.cameraMode);
     return this.cameraMode;
+  }
+
+  public setTurnSignal(signal: TurnSignalState): void {
+    if (signal === 'off') {
+      this.turnSignal = 'off';
+    } else {
+      this.turnSignal = this.turnSignal === signal ? 'off' : signal;
+    }
+    this.turnSignalWasSteering = false;
+    this.emitTelemetry();
+  }
+
+  public setShowcaseCameraAngle(preset: ShowcaseAnglePreset): void {
+    switch (preset) {
+      case 'rear':
+        this.showcaseTargetYaw = Math.PI + 0.18;
+        this.showcaseTargetPitch = 0.16;
+        this.showcaseTargetDist = 4.35;
+        break;
+      case 'front':
+        this.showcaseTargetYaw = 0.16;
+        this.showcaseTargetPitch = 0.15;
+        this.showcaseTargetDist = 4.55;
+        break;
+      case 'side':
+        this.showcaseTargetYaw = Math.PI * 0.5;
+        this.showcaseTargetPitch = 0.12;
+        this.showcaseTargetDist = 5.1;
+        break;
+      case 'interior':
+        this.showcaseTargetYaw = -0.35;
+        this.showcaseTargetPitch = 0.36;
+        this.showcaseTargetDist = 3.15;
+        break;
+      case 'three_quarter':
+      default:
+        this.showcaseTargetYaw = 0.58;
+        this.showcaseTargetPitch = 0.15;
+        this.showcaseTargetDist = 5.2;
+        break;
+    }
+  }
+
+  public setShowcaseInspectionLights(opts: {
+    headlights?: boolean;
+    braking?: boolean;
+    reversing?: boolean;
+    hazard?: boolean;
+    env?: 'studio' | 'night' | 'rain';
+  }): void {
+    if (opts.headlights !== undefined) this.showcaseLightState.headlights = opts.headlights;
+    if (opts.braking !== undefined) this.showcaseLightState.braking = opts.braking;
+    if (opts.reversing !== undefined) this.showcaseLightState.reversing = opts.reversing;
+    if (opts.hazard !== undefined) this.showcaseLightState.hazard = opts.hazard;
+    if (opts.env !== undefined) {
+      this.showcaseEnv = opts.env;
+    }
+    if (this.sceneMode === 'showcase') {
+      this.applyShowcaseLighting();
+    }
+  }
+
+  private applyShowcaseLighting(): void {
+    if (this.showcaseEnv === 'night') {
+      this.scene.background = new THREE.Color('#040711');
+      this.scene.fog = new THREE.FogExp2('#050916', 0.018);
+      this.hemiLight.color.setHex(0x3b82f6);
+      this.hemiLight.groundColor.setHex(0x05070c);
+      this.hemiLight.intensity = 0.62;
+      this.keyLight.color.setHex(0xffe4b5);
+      this.keyLight.intensity = 1.35;
+      this.rimLight.color.setHex(0x06b6d4);
+      this.rimLight.intensity = 1.85;
+      if (this.showcaseFloorMat) {
+        this.showcaseFloorMat.roughness = 0.2;
+        this.showcaseFloorMat.metalness = 0.62;
+      }
+      if (this.showcaseHeadPoolMat) {
+        this.showcaseHeadPoolMat.opacity = this.showcaseLightState.headlights ? 0.95 : 0.18;
+      }
+    } else if (this.showcaseEnv === 'rain') {
+      this.scene.background = new THREE.Color('#131d2d');
+      this.scene.fog = new THREE.FogExp2('#1c293d', 0.022);
+      this.hemiLight.color.setHex(0x93c5fd);
+      this.hemiLight.groundColor.setHex(0x0f172a);
+      this.hemiLight.intensity = 0.88;
+      this.keyLight.color.setHex(0xe2e8f0);
+      this.keyLight.intensity = 1.55;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 1.65;
+      if (this.showcaseFloorMat) {
+        this.showcaseFloorMat.roughness = 0.07;
+        this.showcaseFloorMat.metalness = 0.78;
+      }
+      if (this.showcaseHeadPoolMat) {
+        this.showcaseHeadPoolMat.opacity = this.showcaseLightState.headlights ? 1.0 : 0.25;
+      }
+    } else {
+      this.scene.background = new THREE.Color('#070b16');
+      this.scene.fog = new THREE.FogExp2('#080d1a', 0.017);
+      this.hemiLight.color.setHex(0x60a5fa);
+      this.hemiLight.groundColor.setHex(0x090b10);
+      this.hemiLight.intensity = 1.05;
+      this.keyLight.color.setHex(0xfff5e6);
+      this.keyLight.intensity = 2.2;
+      this.rimLight.color.setHex(0x06b6d4);
+      this.rimLight.intensity = 1.45;
+      if (this.showcaseFloorMat) {
+        this.showcaseFloorMat.roughness = 0.24;
+        this.showcaseFloorMat.metalness = 0.58;
+      }
+      if (this.showcaseHeadPoolMat) {
+        this.showcaseHeadPoolMat.opacity = this.showcaseLightState.headlights ? 0.78 : 0.15;
+      }
+    }
   }
 
   public setSteeringSensitivity(val: number): void {
@@ -666,19 +940,23 @@ export class StreetRacingEngine {
     this.sceneMode = 'showcase';
     this.raceStatus = 'idle';
     this.showcaseInteractive = interactiveGarage;
-    this.showcaseDist = interactiveGarage ? 5.2 : 5.5;
+    this.showcaseTargetDist = interactiveGarage ? 5.2 : 5.5;
+    this.showcaseDist = this.showcaseTargetDist;
     this.showcaseGroup.visible = true;
     this.raceGroup.visible = false;
 
-    this.scene.background = new THREE.Color('#070b16');
-    this.scene.fog = new THREE.FogExp2('#080d1a', 0.017);
-    this.hemiLight.color.setHex(0x60a5fa);
-    this.hemiLight.groundColor.setHex(0x090b10);
-    this.hemiLight.intensity = 1.05;
-    this.keyLight.color.setHex(0xfff5e6);
     this.keyLight.position.set(8, 12, 8);
     this.keyLight.target.position.set(0, 0.5, 0);
-    this.rimLight.intensity = 1.45;
+    if (!interactiveGarage) {
+      this.showcaseEnv = 'studio';
+      this.showcaseLightState = {
+        headlights: true,
+        braking: false,
+        reversing: false,
+        hazard: false,
+      };
+    }
+    this.applyShowcaseLighting();
 
     this.audio.updateDriveTelemetry({
       active: false,
@@ -693,11 +971,17 @@ export class StreetRacingEngine {
       this.showcaseRig.dispose();
     }
 
+    const isTaxiShowcase =
+      vehicle.vehicleId === 'sr_apex_gt' || vehicle.bodyStyle === 'sedan';
     this.showcaseRig = createProceduralVehicle({
       bodyStyle: vehicle.bodyStyle,
       paint,
       isSoftwareGl: this.isSoftwareGl,
+      variant: isTaxiShowcase ? 'taxi' : 'racing',
     });
+    if (this.showcaseRig.taxiSignMaterial) {
+      this.showcaseRig.taxiSignMaterial.emissive.setHex(0x10b981);
+    }
     this.showcaseGroup.add(this.showcaseRig.root);
   }
 
@@ -829,7 +1113,7 @@ export class StreetRacingEngine {
     } else {
       // Player car on grid
       const effectiveOpponents =
-        options.mode === 'time_trial'
+        options.mode === 'taxi' || options.mode === 'time_trial'
           ? 0
           : options.mode === 'drag'
             ? 1
@@ -896,10 +1180,47 @@ export class StreetRacingEngine {
       this.raceGroup.add(this.ghostRig.root);
     }
 
+    // Initialize Dhaka Taxi Shift World (waving passengers, beacons, gentle live traffic)
+    if (options.mode === 'taxi' && this.spline) {
+      const playerCat =
+        VEHICLE_CATALOG.find((v) => v.vehicleId === options.playerVehicleId) ??
+        VEHICLE_CATALOG[0];
+      this.taxiFareMultiplier = computeTaxiFareMultiplier(
+        options.playerUpgrades,
+        playerCat,
+      );
+      this.taxiTripsCompleted = 0;
+      this.taxiShiftEarningsTaka = 0;
+      this.taxiLastTripSummary = null;
+      this.taxiScene = createDhakaTaxiScene(this.spline);
+      this.raceGroup.add(this.taxiScene.group);
+      this.dispatchNextTaxiPassenger(options.dhakaZoneId);
+
+      const playerState = this.vehicles.find((v) => v.isPlayer);
+      if (playerState) {
+        // Position player slightly behind the first pickup stop facing down the road
+        const len = this.spline.samples.length;
+        const startIdx = (this.taxiPickupStop.sampleIndex - 7 + len) % len;
+        const s = this.spline.samples[startIdx];
+        const laneOffset = this.spline.roadWidth * 0.14;
+        playerState.x = s.x + s.rx * laneOffset;
+        playerState.y = s.y;
+        playerState.z = s.z + s.rz * laneOffset;
+        playerState.heading = Math.atan2(s.tx, s.tz);
+        this.taxiLastPlayerX = playerState.x;
+        this.taxiLastPlayerZ = playerState.z;
+      }
+    }
+
     void this.rapierBridge.init(this.vehicles);
 
     this.raceElapsedMs = 0;
-    this.countdownSec = options.mode === 'multiplayer' || options.mode === 'private_room' ? 0 : 3.2;
+    this.countdownSec =
+      options.mode === 'taxi' ||
+      options.mode === 'multiplayer' ||
+      options.mode === 'private_room'
+        ? 0
+        : 3.2;
     this.lastCountdownBeep = 4;
     this.raceStatus = this.countdownSec > 0 ? 'countdown' : 'racing';
 
@@ -927,23 +1248,29 @@ export class StreetRacingEngine {
     this.localPlayerId = options.localUid ?? 'player';
     this.spline = null;
 
-    this.openWorldWeather = options.weather ?? 'clear';
+    this.openWorldWeather = options.restoredSave?.weather ?? options.weather ?? 'clear';
     this.openWorldAutoTime = Boolean(options.autoTimeCycle);
     this.openWorldTimeAccum = 0;
     this.openWorldWantedLevel = options.initialWantedLevel ?? 0;
     this.openWorldEscapeSec = 0;
     this.openWorldPoliceDist = 999;
-    this.openWorldVehicleHealth = 100;
+    this.openWorldVehicleHealth = options.restoredSave?.vehicleHealthPct ?? 100;
+    this.openWorldFuelPct = options.restoredSave?.fuelPct ?? 100;
     this.openWorldDriftScore = 0;
     this.openWorldBestTrapKmh = 0;
     this.openWorldTrapCooldown = 0;
     this.openWorldNearbyLoc = null;
-    this.openWorldWaypointId = 'loc_bridge_trap';
+    this.openWorldWaypointId = null;
     this.headlightsOn = this.openWorldWeather !== 'clear';
     this.lastPlayerGear = 0;
     this.lightningFlashIntensity = 0;
+    this.lastCollisionIntensity = 0;
 
     this.openWorldRoadNet = new OpenWorldRoadNetwork(OPEN_WORLD_ROAD_SEGMENTS);
+    this.openWorldNavigator = new RoadGraphNavigator(
+      this.openWorldRoadNet,
+      OPEN_WORLD_ROAD_SEGMENTS,
+    );
     this.openWorldEnv = buildOpenWorldEnvironment(
       this.openWorldRoadNet,
       this.renderer.capabilities.getMaxAnisotropy(),
@@ -987,16 +1314,24 @@ export class StreetRacingEngine {
     ];
 
     const startCity =
-      OPEN_WORLD_CITIES.find((c) => c.cityId === options.startCityId) ??
-      OPEN_WORLD_CITIES[0];
+      OPEN_WORLD_CITIES.find(
+        (c) => c.cityId === (options.restoredSave?.activeCityId ?? options.startCityId),
+      ) ?? OPEN_WORLD_CITIES[0];
 
     const spawnByCity: Record<OpenWorldCityId, { x: number; y: number; z: number; heading: number }> = {
-      metro_city: { x: -565, y: 0, z: -450, heading: Math.PI * 0.5 },
+      metro_city: { x: -565, y: 0, z: -443, heading: Math.PI * 0.5 },
       ocean_city: { x: 470, y: 0, z: -450, heading: 0 },
       mountain_city: { x: -450, y: 0, z: 280, heading: Math.PI * 0.5 },
       industrial_city: { x: 350, y: 0, z: 450, heading: Math.PI * 0.5 },
     };
-    const spawn = spawnByCity[startCity.cityId];
+    const spawn = options.restoredSave?.vehicle
+      ? {
+          x: options.restoredSave.vehicle.x,
+          y: options.restoredSave.vehicle.y,
+          z: options.restoredSave.vehicle.z,
+          heading: options.restoredSave.vehicle.heading,
+        }
+      : spawnByCity[startCity.cityId];
 
     this.vehicles = [];
     this.remoteTargets.clear();
@@ -1004,6 +1339,7 @@ export class StreetRacingEngine {
     const cat =
       VEHICLE_CATALOG.find((v) => v.vehicleId === options.playerVehicleId) ??
       VEHICLE_CATALOG[0];
+    this.taxiFareMultiplier = computeTaxiFareMultiplier(options.playerUpgrades, cat);
     const playerState = this.createInitialVehicleState({
       id: this.localPlayerId,
       label: options.playerName,
@@ -1018,6 +1354,113 @@ export class StreetRacingEngine {
     this.vehicles.push(playerState);
     this.spawnVehicleRig(playerState, options.playerPaint);
 
+    // Initialize Phase 1 On-Foot Character & Passenger NPC Rigs + Beacons
+    const defaultStartOnFoot =
+      options.restoredSave !== undefined && options.restoredSave !== null
+        ? options.restoredSave.controlMode === 'on_foot'
+        : options.startOnFoot ?? (this.raceMode !== 'police_chase');
+    this.controlMode = defaultStartOnFoot ? 'on_foot' : 'driving';
+
+    const charSaved = options.restoredSave?.character;
+    this.characterState = charSaved
+      ? {
+          x: charSaved.x,
+          y: charSaved.y,
+          z: charSaved.z,
+          heading: charSaved.heading,
+          speedMs: 0,
+          motionState: 'idle',
+          outfitColor: charSaved.outfitColor || '#f59e0b',
+        }
+      : {
+          x: spawn.x,
+          y: spawn.y,
+          z: spawn.z + 3.4,
+          heading: Math.PI,
+          speedMs: 0,
+          motionState: 'idle',
+          outfitColor: '#f59e0b',
+        };
+    this.onFootCamYaw = this.characterState.heading;
+
+    this.characterRig = createCharacterRig({
+      shirtColor: this.characterState.outfitColor,
+      pantsColor: '#1e293b',
+      capColor: '#0f172a',
+      isPassenger: false,
+    });
+    this.characterRig.root.position.set(
+      this.characterState.x,
+      this.characterState.y,
+      this.characterState.z,
+    );
+    this.characterRig.root.rotation.y = this.characterState.heading;
+    this.characterRig.root.visible = this.controlMode === 'on_foot';
+    this.raceGroup.add(this.characterRig.root);
+
+    this.passengerRig = createCharacterRig({
+      shirtColor: '#38bdf8',
+      pantsColor: '#334155',
+      capColor: '#0f766e',
+      isPassenger: true,
+    });
+    this.passengerRig.root.visible = false;
+    this.raceGroup.add(this.passengerRig.root);
+
+    const ringGeo = new THREE.RingGeometry(2.3, 3.2, 32);
+    this.pickupBeaconRing = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#10b981',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    this.pickupBeaconRing.rotation.x = -Math.PI / 2;
+    this.pickupBeaconRing.visible = false;
+
+    this.dropoffBeaconRing = new THREE.Mesh(
+      ringGeo.clone(),
+      new THREE.MeshBasicMaterial({
+        color: '#f59e0b',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    this.dropoffBeaconRing.rotation.x = -Math.PI / 2;
+    this.dropoffBeaconRing.visible = false;
+    this.raceGroup.add(this.pickupBeaconRing, this.dropoffBeaconRing);
+
+    this.navVoice.reset();
+    this.taxiLifeManager = new TaxiLifeManager({
+      navigator: this.openWorldNavigator,
+      initialHistory: options.restoredSave?.tripHistory ?? [],
+      taxiServiceOnline: options.restoredSave?.taxiServiceOnline ?? true,
+      routeMode: this.routePreference,
+      onTripCompleted: (evt) => {
+        this.audio.playTaxiChime('dropoff');
+        this.navVoice.reset();
+        this.callbacks.onOpenWorldTaxiTripComplete?.(evt);
+      },
+    });
+    if (this.openWorldWaypointId) {
+      const wpLoc = OPEN_WORLD_LOCATIONS.find((l) => l.id === this.openWorldWaypointId);
+      if (wpLoc) {
+        const refX = this.controlMode === 'on_foot' ? this.characterState.x : playerState.x;
+        const refZ = this.controlMode === 'on_foot' ? this.characterState.z : playerState.z;
+        this.taxiLifeManager.setFreeWaypoint(
+          { id: wpLoc.id, label: wpLoc.name, x: wpLoc.x, z: wpLoc.z },
+          refX,
+          refZ,
+        );
+      }
+    }
+    if (this.taxiLifeManager && this.raceMode !== 'police_chase') {
+      this.taxiLifeManager.generateBookingNow(playerState.x, playerState.z);
+    }
+
     this.applyOpenWorldLighting();
     if (options.initialWantedLevel && options.initialWantedLevel > 0) {
       this.activatePolicePursuit(options.initialWantedLevel);
@@ -1027,18 +1470,33 @@ export class StreetRacingEngine {
     this.countdownSec = 0;
     this.raceStatus = 'racing';
 
-    const fx = Math.sin(playerState.heading);
-    const fz = Math.cos(playerState.heading);
-    this.camera.position.set(
-      playerState.x - fx * 7,
-      playerState.y + 3.2,
-      playerState.z - fz * 7,
-    );
-    this.camera.lookAt(
-      playerState.x + fx * 6,
-      playerState.y + 1.0,
-      playerState.z + fz * 6,
-    );
+    if (this.controlMode === 'on_foot') {
+      const fx = Math.sin(this.onFootCamYaw);
+      const fz = Math.cos(this.onFootCamYaw);
+      this.camera.position.set(
+        this.characterState.x - fx * 4.5,
+        this.characterState.y + 2.2,
+        this.characterState.z - fz * 4.5,
+      );
+      this.camera.lookAt(
+        this.characterState.x,
+        this.characterState.y + 1.3,
+        this.characterState.z,
+      );
+    } else {
+      const fx = Math.sin(playerState.heading);
+      const fz = Math.cos(playerState.heading);
+      this.camera.position.set(
+        playerState.x - fx * 7,
+        playerState.y + 3.2,
+        playerState.z - fz * 7,
+      );
+      this.camera.lookAt(
+        playerState.x + fx * 6,
+        playerState.y + 1.0,
+        playerState.z + fz * 6,
+      );
+    }
 
     this.emitTelemetry();
   }
@@ -1058,6 +1516,28 @@ export class StreetRacingEngine {
       this.rimLight.color.setHex(0x38bdf8);
       this.rimLight.intensity = 0.9;
       if (this.playerHeadlight) this.playerHeadlight.intensity = 5.5;
+    } else if (this.openWorldWeather === 'sunrise') {
+      this.scene.background = new THREE.Color('#fca572');
+      this.scene.fog = new THREE.FogExp2('#f5b895', 0.0014);
+      this.hemiLight.color.setHex(0xfef3c7);
+      this.hemiLight.groundColor.setHex(0x475569);
+      this.hemiLight.intensity = 1.15;
+      this.keyLight.color.setHex(0xffedd5);
+      this.keyLight.intensity = 2.55;
+      this.rimLight.color.setHex(0xfb7185);
+      this.rimLight.intensity = 0.95;
+      if (this.playerHeadlight) this.playerHeadlight.intensity = 1.4;
+    } else if (this.openWorldWeather === 'cloudy') {
+      this.scene.background = new THREE.Color('#788ba3');
+      this.scene.fog = new THREE.FogExp2('#8899ae', 0.0019);
+      this.hemiLight.color.setHex(0xdbeafe);
+      this.hemiLight.groundColor.setHex(0x334155);
+      this.hemiLight.intensity = 1.1;
+      this.keyLight.color.setHex(0xe2e8f0);
+      this.keyLight.intensity = 1.65;
+      this.rimLight.color.setHex(0x60a5fa);
+      this.rimLight.intensity = 0.7;
+      if (this.playerHeadlight) this.playerHeadlight.intensity = 1.8;
     } else if (this.openWorldWeather === 'sunset') {
       this.scene.background = new THREE.Color('#e08b58');
       this.scene.fog = new THREE.FogExp2('#d97d54', 0.0018);
@@ -1111,9 +1591,11 @@ export class StreetRacingEngine {
             ? 3.8
             : this.openWorldWeather === 'fog'
               ? 2.8
-              : this.openWorldWeather === 'sunset'
-                ? 1.5
-                : 1.2;
+              : this.openWorldWeather === 'cloudy'
+                ? 1.8
+                : this.openWorldWeather === 'sunset' || this.openWorldWeather === 'sunrise'
+                  ? 1.5
+                  : 1.2;
       this.playerHeadlight.intensity = this.headlightsOn ? baseBeam : 0;
     }
     if (this.playerSpotLight) {
@@ -1140,7 +1622,15 @@ export class StreetRacingEngine {
   }
 
   public cycleOpenWorldWeather(): OpenWorldWeatherMode {
-    const order: OpenWorldWeatherMode[] = ['clear', 'sunset', 'night', 'rain', 'fog'];
+    const order: OpenWorldWeatherMode[] = [
+      'clear',
+      'sunrise',
+      'cloudy',
+      'sunset',
+      'night',
+      'rain',
+      'fog',
+    ];
     const idx = order.indexOf(this.openWorldWeather);
     this.openWorldWeather = order[(idx + 1) % order.length];
     this.applyOpenWorldLighting();
@@ -1155,6 +1645,19 @@ export class StreetRacingEngine {
 
   public setOpenWorldWaypoint(locId: string | null): void {
     this.openWorldWaypointId = locId;
+    const player = this.vehicles.find((v) => v.isPlayer);
+    const refX =
+      this.controlMode === 'on_foot' ? this.characterState.x : (player?.x ?? 0);
+    const refZ =
+      this.controlMode === 'on_foot' ? this.characterState.z : (player?.z ?? 0);
+    const wpLoc = locId
+      ? OPEN_WORLD_LOCATIONS.find((l) => l.id === locId) ?? null
+      : null;
+    this.taxiLifeManager?.setFreeWaypoint(
+      wpLoc ? { id: wpLoc.id, label: wpLoc.name, x: wpLoc.x, z: wpLoc.z } : null,
+      refX,
+      refZ,
+    );
     this.emitTelemetry();
   }
 
@@ -1213,6 +1716,7 @@ export class StreetRacingEngine {
   public repairOpenWorldVehicle(): void {
     if (this.raceMode !== 'open_world' && this.raceMode !== 'police_chase') return;
     this.openWorldVehicleHealth = 100;
+    this.openWorldFuelPct = 100;
     const player = this.vehicles.find((v) => v.isPlayer);
     if (player) {
       player.nitro = 100;
@@ -1222,6 +1726,209 @@ export class StreetRacingEngine {
 
   public getOpenWorldWeather(): OpenWorldWeatherMode {
     return this.openWorldWeather;
+  }
+
+  public setCharacterTouchInput(patch: Partial<typeof this.charTouchInput>): void {
+    Object.assign(this.charTouchInput, patch);
+  }
+
+  public toggleEnterExitVehicle(): boolean {
+    if (this.raceMode !== 'open_world' && this.raceMode !== 'police_chase') return false;
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player || !this.openWorldRoadNet || !this.openWorldEnv) return false;
+
+    if (this.controlMode === 'on_foot') {
+      if (!canEnterVehicle(this.characterState, player)) {
+        this.callbacks.onLifeInteractionToast?.('Walk closer to JAHID CAR door to enter');
+        return false;
+      }
+      this.controlMode = 'driving';
+      this.characterState.speedMs = 0;
+      this.characterState.motionState = 'idle';
+      if (this.characterRig) {
+        this.characterRig.root.visible = false;
+      }
+      this.audio.playTaxiChime('pickup');
+      this.emitTelemetry();
+      return true;
+    }
+
+    // Driving -> On Foot
+    if (player.speedKmh > 25) {
+      this.callbacks.onLifeInteractionToast?.('Slow down under 25 km/h to exit taxi safely');
+      return false;
+    }
+    player.vx *= 0.12;
+    player.vz *= 0.12;
+    player.speedMs = Math.hypot(player.vx, player.vz);
+    player.speedKmh = Math.round(player.speedMs * 3.6);
+
+    const exitSpot = findSafeExitTransform(
+      player,
+      this.openWorldRoadNet,
+      this.openWorldEnv.obstacles,
+    );
+    this.characterState.x = exitSpot.x;
+    this.characterState.y = exitSpot.y;
+    this.characterState.z = exitSpot.z;
+    this.characterState.heading = exitSpot.heading;
+    this.characterState.speedMs = 0;
+    this.characterState.motionState = 'idle';
+    this.onFootCamYaw = exitSpot.heading;
+    this.controlMode = 'on_foot';
+
+    if (this.characterRig) {
+      this.characterRig.root.position.set(exitSpot.x, exitSpot.y, exitSpot.z);
+      this.characterRig.root.rotation.y = exitSpot.heading;
+      this.characterRig.root.visible = true;
+    }
+    this.audio.updateDriveTelemetry({
+      active: false,
+      rpm: 900,
+      drifting: false,
+      nitroActive: false,
+      speedKmh: 0,
+    });
+    this.emitTelemetry();
+    return true;
+  }
+
+  public interactWithWorld(): boolean {
+    if (this.raceMode !== 'open_world' && this.raceMode !== 'police_chase') return false;
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player) return false;
+
+    const nearFuel = this.openWorldNearbyLoc?.type === 'fuel_station';
+    const nearGarage = this.openWorldNearbyLoc?.type === 'garage';
+    if (nearFuel || nearGarage) {
+      this.openWorldFuelPct = 100;
+      this.openWorldVehicleHealth = 100;
+      player.nitro = 100;
+      this.audio.playTaxiChime('pickup');
+      this.callbacks.onLifeInteractionToast?.(
+        nearFuel ? 'Fuel tank filled 100% & Nitro topped up' : 'Vehicle repaired 100% & Fuel refilled',
+      );
+      this.emitTelemetry();
+      return true;
+    }
+
+    if (this.openWorldFuelPct <= 1.5) {
+      this.openWorldFuelPct = 35;
+      this.callbacks.onLifeInteractionToast?.('Emergency roadside fuel delivered (+35%)');
+      this.emitTelemetry();
+      return true;
+    }
+    return false;
+  }
+
+  public setTaxiServiceOnline(online: boolean): void {
+    this.taxiLifeManager?.setServiceOnline(online);
+    this.emitTelemetry();
+  }
+
+  public acceptTaxiBooking(tripId: string): boolean {
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player || !this.taxiLifeManager) return false;
+    const refX = this.controlMode === 'on_foot' ? this.characterState.x : player.x;
+    const refZ = this.controlMode === 'on_foot' ? this.characterState.z : player.z;
+    const refH = this.controlMode === 'on_foot' ? this.characterState.heading : player.heading;
+    this.navVoice.reset();
+    const ok = this.taxiLifeManager.acceptRequest(tripId, refX, refZ, refH);
+    if (ok) {
+      this.audio.playTaxiChime('pickup');
+    }
+    this.emitTelemetry();
+    return ok;
+  }
+
+  public confirmTaxiPickup(): boolean {
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player || !this.taxiLifeManager) return false;
+    const res = this.taxiLifeManager.confirmPickup(player.x, player.z);
+    if (!res.ok) {
+      if (res.reason) this.callbacks.onLifeInteractionToast?.(res.reason);
+      return false;
+    }
+    this.audio.playTaxiChime('pickup');
+    this.navVoice.reset();
+    this.callbacks.onLifeInteractionToast?.('Passenger boarding — Drive to destination!');
+    this.emitTelemetry();
+    return true;
+  }
+
+  public confirmTaxiDropoff(): boolean {
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player || !this.taxiLifeManager) return false;
+    const res = this.taxiLifeManager.confirmDropoff(player.x, player.z);
+    if (!res.ok) {
+      if (res.reason) this.callbacks.onLifeInteractionToast?.(res.reason);
+      return false;
+    }
+    this.audio.playTaxiChime('dropoff');
+    this.emitTelemetry();
+    return true;
+  }
+
+  public rejectTaxiBooking(tripId: string): void {
+    this.taxiLifeManager?.rejectRequest(tripId);
+    this.emitTelemetry();
+  }
+
+  public cancelTaxiBooking(): void {
+    this.navVoice.reset();
+    this.taxiLifeManager?.cancelActiveBooking();
+    this.emitTelemetry();
+  }
+
+  public requestTaxiBookingNow(): void {
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player || !this.taxiLifeManager) return;
+    this.taxiLifeManager.setServiceOnline(true);
+    this.taxiLifeManager.generateBookingNow(player.x, player.z);
+    this.emitTelemetry();
+  }
+
+  public exportSaveSnapshot(): SaveGameSnapshot | null {
+    if (this.raceMode !== 'open_world' && this.raceMode !== 'police_chase') return null;
+    const player = this.vehicles.find((v) => v.isPlayer);
+    if (!player) return null;
+
+    let currentCityId: OpenWorldCityId = 'metro_city';
+    let bestDist = Infinity;
+    for (const c of OPEN_WORLD_CITIES) {
+      const d = Math.hypot(player.x - c.centerX, player.z - c.centerZ);
+      if (d < bestDist) {
+        bestDist = d;
+        currentCityId = c.cityId;
+      }
+    }
+    const taxiSnap = this.taxiLifeManager?.getSnapshot();
+
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      controlMode: this.controlMode,
+      character: {
+        x: Number(this.characterState.x.toFixed(2)),
+        y: Number(this.characterState.y.toFixed(2)),
+        z: Number(this.characterState.z.toFixed(2)),
+        heading: Number(this.characterState.heading.toFixed(3)),
+        outfitColor: this.characterState.outfitColor,
+      },
+      vehicle: {
+        x: Number(player.x.toFixed(2)),
+        y: Number(player.y.toFixed(2)),
+        z: Number(player.z.toFixed(2)),
+        heading: Number(player.heading.toFixed(3)),
+        vehicleId: player.vehicleId,
+      },
+      fuelPct: Math.round(this.openWorldFuelPct),
+      vehicleHealthPct: Math.round(this.openWorldVehicleHealth),
+      activeCityId: currentCityId,
+      weather: this.openWorldWeather,
+      taxiServiceOnline: taxiSnap?.taxiServiceOnline ?? true,
+      tripHistory: taxiSnap?.tripHistory ?? [],
+    };
   }
 
   public applyMultiplayerSnapshot(snapshot: {
@@ -1327,11 +2034,21 @@ export class StreetRacingEngine {
   private spawnVehicleRig(state: VehiclePhysicsState, paint: VehiclePaintConfig): void {
     const cat =
       VEHICLE_CATALOG.find((v) => v.vehicleId === state.vehicleId) ?? VEHICLE_CATALOG[0];
+    const useTaxiVariant =
+      this.raceMode === 'taxi' ||
+      cat.vehicleId === 'sr_apex_gt' ||
+      cat.bodyStyle === 'sedan';
     const rig = createProceduralVehicle({
       bodyStyle: cat.bodyStyle,
       paint,
       isSoftwareGl: this.isSoftwareGl,
+      variant: useTaxiVariant ? 'taxi' : 'racing',
     });
+    if (rig.taxiSignMaterial) {
+      rig.taxiSignMaterial.emissive.setHex(
+        this.raceMode === 'taxi' && this.taxiPhase === 'on_trip' ? 0xf59e0b : 0x10b981,
+      );
+    }
     rig.root.position.set(state.x, state.y, state.z);
     rig.root.rotation.y = state.heading;
     this.raceGroup.add(rig.root);
@@ -1339,6 +2056,11 @@ export class StreetRacingEngine {
   }
 
   private clearRaceScene(): void {
+    this.lookBackHeld = false;
+    this.turnSignal = 'off';
+    this.turnSignalWasSteering = false;
+    this.speedAccelOffset = 0;
+    this.prevPlayerSpeedMs = 0;
     for (const rig of this.vehicleRigs.values()) {
       this.raceGroup.remove(rig.root);
       rig.dispose();
@@ -1351,6 +2073,12 @@ export class StreetRacingEngine {
       this.ghostRig = null;
     }
 
+    if (this.taxiScene) {
+      this.raceGroup.remove(this.taxiScene.group);
+      this.taxiScene.dispose();
+      this.taxiScene = null;
+    }
+
     if (this.trackEnv) {
       this.raceGroup.remove(this.trackEnv.group);
       this.trackEnv.dispose();
@@ -1360,6 +2088,28 @@ export class StreetRacingEngine {
       this.raceGroup.remove(this.openWorldEnv.group);
       this.openWorldEnv.dispose();
       this.openWorldEnv = null;
+    }
+    if (this.characterRig) {
+      this.raceGroup.remove(this.characterRig.root);
+      this.characterRig.dispose();
+      this.characterRig = null;
+    }
+    if (this.passengerRig) {
+      this.raceGroup.remove(this.passengerRig.root);
+      this.passengerRig.dispose();
+      this.passengerRig = null;
+    }
+    if (this.pickupBeaconRing) {
+      this.raceGroup.remove(this.pickupBeaconRing);
+      this.pickupBeaconRing.geometry.dispose();
+      (this.pickupBeaconRing.material as THREE.Material).dispose();
+      this.pickupBeaconRing = null;
+    }
+    if (this.dropoffBeaconRing) {
+      this.raceGroup.remove(this.dropoffBeaconRing);
+      this.dropoffBeaconRing.geometry.dispose();
+      (this.dropoffBeaconRing.material as THREE.Material).dispose();
+      this.dropoffBeaconRing = null;
     }
     if (this.playerHeadlight) {
       this.raceGroup.remove(this.playerHeadlight);
@@ -1371,10 +2121,196 @@ export class StreetRacingEngine {
       this.playerSpotLight = null;
     }
     this.openWorldRoadNet = null;
+    this.openWorldNavigator = null;
+    this.taxiLifeManager = null;
     this.openWorldTraffic = [];
     this.openWorldPolice = [];
     this.vehicles = [];
     this.rapierBridge.dispose();
+  }
+
+  private dispatchNextTaxiPassenger(preferredZoneId?: DhakaZoneId): void {
+    if (!this.spline || !this.taxiScene) return;
+    const stops = DHAKA_TAXI_STOPS;
+    let pickupIdx = 0;
+
+    if (preferredZoneId) {
+      const zoneIdx = stops.findIndex((s) => s.zoneId === preferredZoneId);
+      if (zoneIdx >= 0) pickupIdx = zoneIdx;
+    } else {
+      const player = this.vehicles.find((v) => v.isPlayer);
+      if (player) {
+        const proj = this.spline.project(player.x, player.z);
+        const len = this.spline.samples.length;
+        let bestIdx = 0;
+        let bestAhead = Infinity;
+        for (let i = 0; i < stops.length; i++) {
+          const delta = ((stops[i].sampleIndex - proj.index + len) % len);
+          if (delta >= 10 && delta < bestAhead) {
+            bestAhead = delta;
+            bestIdx = i;
+          }
+        }
+        pickupIdx = bestIdx;
+      } else {
+        pickupIdx = Math.floor(Math.random() * stops.length);
+      }
+    }
+
+    const offsetStops = 2 + (this.taxiTripsCompleted % Math.max(2, stops.length - 3));
+    const dropIdx = (pickupIdx + offsetStops) % stops.length;
+    this.taxiPickupStop = stops[pickupIdx];
+    this.taxiDropoffStop = stops[dropIdx];
+
+    const len = this.spline.samples.length;
+    const ps = this.spline.samples[((this.taxiPickupStop.sampleIndex % len) + len) % len];
+    const ds = this.spline.samples[((this.taxiDropoffStop.sampleIndex % len) + len) % len];
+
+    const pLat = this.taxiPickupStop.side * (this.spline.roadWidth * 0.34);
+    const dLat = this.taxiDropoffStop.side * (this.spline.roadWidth * 0.32);
+
+    this.taxiPickupPos = {
+      x: ps.x + ps.rx * pLat,
+      y: ps.y,
+      z: ps.z + ps.rz * pLat,
+      heading: Math.atan2(ps.tx, ps.tz),
+    };
+    this.taxiDropoffPos = {
+      x: ds.x + ds.rx * dLat,
+      y: ds.y,
+      z: ds.z + ds.rz * dLat,
+    };
+
+    this.taxiScene.setPickupPosition(
+      this.taxiPickupPos.x,
+      this.taxiPickupPos.y,
+      this.taxiPickupPos.z,
+      this.taxiPickupPos.heading,
+    );
+    this.taxiScene.setDropoffPosition(
+      this.taxiDropoffPos.x,
+      this.taxiDropoffPos.y,
+      this.taxiDropoffPos.z,
+    );
+
+    this.taxiPhase = 'to_pickup';
+    this.taxiBoardingSec = 0;
+    this.taxiTripTimeMs = 0;
+    this.taxiTripDistanceM = 0;
+    this.taxiTipTaka = 45;
+    this.taxiCompleteTimer = 0;
+
+    const playerRig = this.vehicleRigs.get(this.localPlayerId);
+    if (playerRig?.taxiSignMaterial) {
+      playerRig.taxiSignMaterial.emissive.setHex(0x10b981);
+    }
+  }
+
+  private stepTaxiShift(dt: number, player: VehiclePhysicsState): void {
+    if (!this.taxiScene) return;
+
+    const trafficRes = this.taxiScene.update(
+      this.elapsedSec,
+      dt,
+      this.taxiPhase,
+      player,
+    );
+    if (trafficRes.trafficHitIntensity > 0) {
+      this.cameraShake = Math.max(this.cameraShake, trafficRes.trafficHitIntensity * 0.45);
+      this.audio.playImpact(trafficRes.trafficHitIntensity);
+      this.taxiTipTaka = Math.max(0, this.taxiTipTaka - 15);
+    }
+
+    if (this.taxiPhase === 'to_pickup') {
+      const dist = Math.hypot(
+        player.x - this.taxiPickupPos.x,
+        player.z - this.taxiPickupPos.z,
+      );
+      if (dist <= 12.5 && player.speedKmh <= 28) {
+        this.taxiBoardingSec += dt;
+        if (this.taxiBoardingSec >= 1.1) {
+          this.taxiPhase = 'on_trip';
+          this.taxiBoardingSec = 0;
+          this.taxiTripTimeMs = 0;
+          this.taxiTripDistanceM = 0;
+          this.taxiLastPlayerX = player.x;
+          this.taxiLastPlayerZ = player.z;
+          this.audio.playTaxiChime('pickup');
+
+          const playerRig = this.vehicleRigs.get(player.id);
+          if (playerRig?.taxiSignMaterial) {
+            playerRig.taxiSignMaterial.emissive.setHex(0xf59e0b);
+          }
+        }
+      } else {
+        this.taxiBoardingSec = Math.max(0, this.taxiBoardingSec - dt * 1.6);
+      }
+      return;
+    }
+
+    if (this.taxiPhase === 'on_trip') {
+      this.taxiTripTimeMs += dt * 1000;
+      const stepDist = Math.hypot(
+        player.x - this.taxiLastPlayerX,
+        player.z - this.taxiLastPlayerZ,
+      );
+      if (stepDist < 40) {
+        this.taxiTripDistanceM += stepDist;
+      }
+      this.taxiLastPlayerX = player.x;
+      this.taxiLastPlayerZ = player.z;
+
+      const dist = Math.hypot(
+        player.x - this.taxiDropoffPos.x,
+        player.z - this.taxiDropoffPos.z,
+      );
+      if (dist <= 13.5 && player.speedKmh <= 30) {
+        this.taxiBoardingSec += dt;
+        if (this.taxiBoardingSec >= 0.95) {
+          const distanceBonus = Math.round(this.taxiTripDistanceM * 0.28);
+          const fareTaka = Math.round(
+            (this.taxiPickupStop.baseFareTaka + distanceBonus) *
+              this.taxiFareMultiplier,
+          );
+          const tipTaka = Math.round(this.taxiTipTaka * this.taxiFareMultiplier);
+          const totalTaka = Math.min(4800, fareTaka + tipTaka);
+
+          this.taxiTripsCompleted += 1;
+          this.taxiShiftEarningsTaka += totalTaka;
+          const summary: TaxiTripSummary = {
+            pickupStopName: this.taxiPickupStop.name,
+            dropoffStopName: this.taxiDropoffStop.name,
+            fareTaka,
+            tipTaka,
+            totalTaka,
+            tripTimeMs: Math.round(this.taxiTripTimeMs),
+            vehicleId: player.vehicleId,
+          };
+          this.taxiLastTripSummary = summary;
+          this.taxiPhase = 'trip_complete';
+          this.taxiBoardingSec = 0;
+          this.taxiCompleteTimer = 2.6;
+          this.audio.playTaxiChime('dropoff');
+
+          const playerRig = this.vehicleRigs.get(player.id);
+          if (playerRig?.taxiSignMaterial) {
+            playerRig.taxiSignMaterial.emissive.setHex(0x10b981);
+          }
+
+          this.callbacks.onTaxiTripComplete?.(summary);
+        }
+      } else {
+        this.taxiBoardingSec = Math.max(0, this.taxiBoardingSec - dt * 1.6);
+      }
+      return;
+    }
+
+    if (this.taxiPhase === 'trip_complete') {
+      this.taxiCompleteTimer -= dt;
+      if (this.taxiCompleteTimer <= 0) {
+        this.dispatchNextTaxiPassenger();
+      }
+    }
   }
 
   private readPlayerInput(): VehicleControlInput {
@@ -1427,13 +2363,45 @@ export class StreetRacingEngine {
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
       this.elapsedSec += dt;
 
-      // FPS tracker
+      // FPS tracker + Auto-Optimize Dynamic Quality Scaling
       this.fpsAccum += rawDt;
       this.fpsFrames += 1;
       if (this.fpsAccum >= 0.5) {
-        this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+        const sampleWindow = this.fpsAccum;
+        this.currentFps = Math.round(this.fpsFrames / sampleWindow);
         this.fpsAccum = 0;
         this.fpsFrames = 0;
+
+        if (
+          this.autoQualityScaling &&
+          !this.isSoftwareGl &&
+          this.sceneMode === 'race' &&
+          this.raceStatus === 'racing'
+        ) {
+          const tiers: GraphicsPreset[] = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'];
+          const curIdx = tiers.indexOf(this.graphicsPreset);
+          const targetIdx = tiers.indexOf(this.configuredGraphicsPreset);
+          if (this.currentFps < 26 && curIdx > 0) {
+            this.autoQualityLowFpsSec += sampleWindow;
+            this.autoQualityHighFpsSec = 0;
+            if (this.autoQualityLowFpsSec >= 3.5) {
+              this.autoQualityLowFpsSec = 0;
+              this.graphicsPreset = tiers[curIdx - 1];
+              this.applyQualityToRenderer();
+            }
+          } else if (this.currentFps >= 54 && curIdx < targetIdx) {
+            this.autoQualityHighFpsSec += sampleWindow;
+            this.autoQualityLowFpsSec = 0;
+            if (this.autoQualityHighFpsSec >= 8.0) {
+              this.autoQualityHighFpsSec = 0;
+              this.graphicsPreset = tiers[curIdx + 1];
+              this.applyQualityToRenderer();
+            }
+          } else {
+            this.autoQualityLowFpsSec = Math.max(0, this.autoQualityLowFpsSec - sampleWindow * 0.5);
+            this.autoQualityHighFpsSec = Math.max(0, this.autoQualityHighFpsSec - sampleWindow * 0.5);
+          }
+        }
       }
 
       if (this.sceneMode === 'showcase') {
@@ -1494,6 +2462,7 @@ export class StreetRacingEngine {
     }
     this.showcaseYaw = damp(this.showcaseYaw, this.showcaseTargetYaw, 8, dt);
     this.showcasePitch = damp(this.showcasePitch, this.showcaseTargetPitch, 8, dt);
+    this.showcaseDist = damp(this.showcaseDist, this.showcaseTargetDist, 9, dt);
 
     const motionYaw = this.showcaseYaw + this.tiltRollNorm * 0.16;
     const motionPitch = clamp(this.showcasePitch + this.tiltPitchNorm * 0.08, 0.06, 0.72);
@@ -1522,6 +2491,15 @@ export class StreetRacingEngine {
       for (const pivot of this.showcaseRig.frontWheelPivots) {
         pivot.rotation.y = damp(pivot.rotation.y, -this.tiltRollNorm * 0.44, 12, dt);
       }
+      const blinkOn = this.showcaseLightState.hazard && Math.sin(this.elapsedSec * 7.5) > 0;
+      this.showcaseRig.setLightingState({
+        headlightsOn: this.showcaseLightState.headlights,
+        braking: this.showcaseLightState.braking,
+        reversing: this.showcaseLightState.reversing,
+        leftSignalOn: blinkOn,
+        rightSignalOn: blinkOn,
+        nightOrRain: this.showcaseEnv !== 'studio',
+      });
     }
   }
 
@@ -1583,7 +2561,14 @@ export class StreetRacingEngine {
         this.openWorldTimeAccum += dt;
         if (this.openWorldTimeAccum >= 45) {
           this.openWorldTimeAccum = 0;
-          const cycle: OpenWorldWeatherMode[] = ['clear', 'sunset', 'night', 'rain'];
+          const cycle: OpenWorldWeatherMode[] = [
+            'clear',
+            'sunrise',
+            'cloudy',
+            'sunset',
+            'night',
+            'rain',
+          ];
           const next = cycle[(cycle.indexOf(this.openWorldWeather) + 1) % cycle.length];
           this.setOpenWorldWeather(next);
         }
@@ -1593,6 +2578,25 @@ export class StreetRacingEngine {
         this.openWorldTrapCooldown = Math.max(0, this.openWorldTrapCooldown - dt);
       }
 
+      const parkedInput: VehicleControlInput = {
+        sequence: playerInput.sequence,
+        throttle: 0,
+        brake: 0,
+        steering: 0,
+        handbrake: true,
+        nitro: false,
+      };
+      let moveX = this.charTouchInput.moveX;
+      let moveY = this.charTouchInput.moveY;
+      if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) moveY += 1;
+      if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) moveY -= 1;
+      if (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft')) moveX -= 1;
+      if (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight')) moveX += 1;
+      const charSprint =
+        this.charTouchInput.sprint ||
+        this.heldKeys.has('ShiftLeft') ||
+        this.heldKeys.has('ShiftRight');
+
       while (this.physicsAccumulator >= fixedStep) {
         this.physicsAccumulator -= fixedStep;
         this.raceElapsedMs += fixedStep * 1000;
@@ -1601,17 +2605,54 @@ export class StreetRacingEngine {
           const cat =
             VEHICLE_CATALOG.find((c) => c.vehicleId === player.vehicleId) ?? VEHICLE_CATALOG[0];
           const specs = computeEffectiveVehicleSpecs(cat.specifications, this.playerUpgrades);
+          const activeVehicleInput =
+            this.controlMode === 'driving' ? playerInput : parkedInput;
           const res = stepOpenWorldVehiclePhysics(
             player,
-            playerInput,
+            activeVehicleInput,
             specs,
             this.openWorldRoadNet,
             this.openWorldWeather,
             this.openWorldEnv.obstacles,
             fixedStep,
+            { fuelPct: this.openWorldFuelPct },
           );
 
+          if (this.controlMode === 'driving') {
+            const burn =
+              (0.014 + activeVehicleInput.throttle * 0.13 + (player.nitroActive ? 0.11 : 0)) *
+              fixedStep;
+            this.openWorldFuelPct = Math.max(0, this.openWorldFuelPct - burn);
+            this.characterState.x = player.x;
+            this.characterState.y = player.y;
+            this.characterState.z = player.z;
+            this.characterState.heading = player.heading;
+            this.characterState.speedMs = 0;
+            this.characterState.motionState = 'idle';
+          } else {
+            // Rotate third-person on-foot camera slightly when turning horizontally
+            if (Math.abs(moveX) > 0.25 && Math.abs(moveY) < 0.25) {
+              this.onFootCamYaw = normalizeAngle(
+                this.onFootCamYaw - moveX * 1.15 * fixedStep,
+              );
+            }
+            stepCharacterPhysics(
+              this.characterState,
+              {
+                moveX: clamp(moveX, -1, 1),
+                moveY: clamp(moveY, -1, 1),
+                sprint: charSprint,
+                cameraYaw: this.onFootCamYaw,
+              },
+              this.openWorldRoadNet,
+              this.openWorldEnv.obstacles,
+              player,
+              fixedStep,
+            );
+          }
+
           if (res.barrierHit) {
+            this.lastCollisionIntensity = Math.max(this.lastCollisionIntensity, res.hitIntensity);
             this.cameraShake = Math.max(this.cameraShake, res.hitIntensity * 0.45);
             this.audio.playImpact(res.hitIntensity);
             this.openWorldVehicleHealth = Math.max(
@@ -1652,11 +2693,93 @@ export class StreetRacingEngine {
       }
 
       if (player) {
-        // Check discoverable activities & beacons
+        // Update Taxi Life Dispatch & Passenger NPC
+        if (this.taxiLifeManager) {
+          const onFoot = this.controlMode === 'on_foot';
+          this.taxiLifeManager.update(dt, {
+            vehicleX: player.x,
+            vehicleY: player.y,
+            vehicleZ: player.z,
+            vehicleHeading: player.heading,
+            vehicleSpeedKmh: player.speedKmh,
+            vehicleId: player.vehicleId,
+            controlMode: this.controlMode,
+            activeX: onFoot ? this.characterState.x : player.x,
+            activeZ: onFoot ? this.characterState.z : player.z,
+            activeHeading: onFoot ? this.characterState.heading : player.heading,
+            activeSpeedMs: onFoot ? this.characterState.speedMs : player.speedMs,
+            collisionHitIntensity: this.lastCollisionIntensity,
+            fareMultiplier: this.taxiFareMultiplier,
+          });
+          this.lastCollisionIntensity = 0;
+
+          const taxiSnap = this.taxiLifeManager.getSnapshot();
+          this.navVoice.maybeAnnounce(taxiSnap.navigation);
+          const pNpc = taxiSnap.passengerNpc;
+          if (this.passengerRig) {
+            this.passengerRig.root.visible = pNpc.visible;
+            if (pNpc.visible) {
+              this.passengerRig.root.position.set(pNpc.x, pNpc.y, pNpc.z);
+              this.passengerRig.root.rotation.y = pNpc.heading;
+              this.passengerRig.animate(pNpc.motionState, 4.2, this.elapsedSec, {
+                waving: pNpc.waving,
+              });
+            }
+          }
+
+          const booking = taxiSnap.activeBooking;
+          if (this.pickupBeaconRing && this.dropoffBeaconRing) {
+            const isPickupPhase =
+              booking &&
+              (booking.status === 'ACCEPTED' ||
+                booking.status === 'DRIVING_TO_PICKUP' ||
+                booking.status === 'ARRIVED_AT_PICKUP');
+            const isDropoffPhase =
+              booking &&
+              (booking.status === 'PASSENGER_ONBOARD' ||
+                booking.status === 'DRIVING_TO_DESTINATION');
+
+            this.pickupBeaconRing.visible = Boolean(isPickupPhase);
+            if (isPickupPhase && booking) {
+              this.pickupBeaconRing.position.set(booking.pickupX, 0.14, booking.pickupZ);
+              const pulse = 1 + Math.sin(this.elapsedSec * 5) * 0.12;
+              this.pickupBeaconRing.scale.set(pulse, pulse, 1);
+            }
+
+            this.dropoffBeaconRing.visible = Boolean(isDropoffPhase);
+            if (isDropoffPhase && booking) {
+              this.dropoffBeaconRing.position.set(booking.destinationX, 0.14, booking.destinationZ);
+              const pulse = 1 + Math.sin(this.elapsedSec * 5) * 0.12;
+              this.dropoffBeaconRing.scale.set(pulse, pulse, 1);
+            }
+          }
+        }
+
+        if (this.characterRig) {
+          const onFoot = this.controlMode === 'on_foot';
+          this.characterRig.root.visible = onFoot;
+          if (onFoot) {
+            this.characterRig.root.position.set(
+              this.characterState.x,
+              this.characterState.y,
+              this.characterState.z,
+            );
+            this.characterRig.root.rotation.y = this.characterState.heading;
+            this.characterRig.animate(
+              this.characterState.motionState,
+              this.characterState.speedMs,
+              this.elapsedSec,
+            );
+          }
+        }
+
+        // Check discoverable activities & beacons relative to active focus (character or car)
+        const refX = this.controlMode === 'on_foot' ? this.characterState.x : player.x;
+        const refZ = this.controlMode === 'on_foot' ? this.characterState.z : player.z;
         let nearestLoc: OpenWorldLocation | null = null;
         let nearestDist = Infinity;
         for (const loc of OPEN_WORLD_LOCATIONS) {
-          const d = Math.hypot(player.x - loc.x, player.z - loc.z);
+          const d = Math.hypot(refX - loc.x, refZ - loc.z);
           if (d <= loc.radius && d < nearestDist) {
             nearestDist = d;
             nearestLoc = loc;
@@ -1664,7 +2787,7 @@ export class StreetRacingEngine {
         }
         this.openWorldNearbyLoc = nearestLoc;
 
-        if (nearestLoc) {
+        if (nearestLoc && this.controlMode === 'driving') {
           if (nearestLoc.type === 'speed_trap' && this.openWorldTrapCooldown <= 0 && player.speedKmh > 120) {
             this.openWorldTrapCooldown = 8;
             if (player.speedKmh > this.openWorldBestTrapKmh) {
@@ -1683,8 +2806,8 @@ export class StreetRacingEngine {
 
         // Update streamed zones, traffic meshes, police interceptors & rain
         this.openWorldLoadedZones = this.openWorldEnv.update(
-          player.x,
-          player.z,
+          refX,
+          refZ,
           this.elapsedSec,
           dt,
           this.openWorldWeather,
@@ -1734,12 +2857,16 @@ export class StreetRacingEngine {
               this.totalLaps,
               this.raceElapsedMs,
               fixedStep,
+              { freeDrive: this.raceMode === 'taxi' },
             );
 
             if (res.barrierHit) {
               this.cameraShake = Math.max(this.cameraShake, res.hitIntensity * 0.45);
               this.audio.playImpact(res.hitIntensity);
               this.raceVehicleHealth = Math.max(20, this.raceVehicleHealth - res.hitIntensity * 5.5);
+              if (this.raceMode === 'taxi' && this.taxiPhase === 'on_trip') {
+                this.taxiTipTaka = Math.max(0, this.taxiTipTaka - 10);
+              }
             }
             if (v.drifting && v.speedKmh > 30) {
               this.raceDriftScore += Math.round(v.speedKmh * fixedStep * 1.35);
@@ -1766,7 +2893,7 @@ export class StreetRacingEngine {
               }
             }
 
-            if (v.finished && this.raceStatus === 'racing') {
+            if (v.finished && this.raceStatus === 'racing' && this.raceMode !== 'taxi') {
               this.finishRace();
             }
           } else if (v.isAI) {
@@ -1812,6 +2939,13 @@ export class StreetRacingEngine {
 
         this.rapierBridge.step(this.vehicles);
       }
+
+      if (this.raceMode === 'taxi' && this.taxiScene) {
+        const player = this.vehicles.find((v) => v.isPlayer);
+        if (player) {
+          this.stepTaxiShift(dt, player);
+        }
+      }
     }
 
     // Sync 3D visual rigs, wheels, brake lights, nitro flames, and particles
@@ -1844,7 +2978,9 @@ export class StreetRacingEngine {
       this.lastPlayerGear = player.gear;
 
       this.audio.updateDriveTelemetry({
-        active: this.raceStatus === 'racing',
+        active:
+          this.raceStatus === 'racing' &&
+          (!isFreeRoamMode || this.controlMode === 'driving'),
         rpm: player.rpm,
         drifting: player.drifting,
         nitroActive: player.nitroActive,
@@ -1889,11 +3025,35 @@ export class StreetRacingEngine {
 
   private syncVehicleRigs(dt: number): void {
     this.updateMotionSpring(dt);
+    const hideCockpitCar =
+      this.cameraMode === 'cockpit' &&
+      !(
+        (this.raceMode === 'open_world' || this.raceMode === 'police_chase') &&
+        this.controlMode === 'on_foot'
+      );
+    const blinkOn = Math.sin(this.elapsedSec * 7.5) > 0;
+    const isNightOrRain =
+      this.raceMode === 'open_world' || this.raceMode === 'police_chase'
+        ? this.openWorldWeather === 'night' ||
+          this.openWorldWeather === 'rain' ||
+          this.openWorldWeather === 'fog' ||
+          this.openWorldWeather === 'sunset'
+        : this.trackDef.environment === 'city_night';
+
     for (const v of this.vehicles) {
       const rig = this.vehicleRigs.get(v.id);
       if (!rig) continue;
 
-      rig.root.visible = !(v.isPlayer && this.cameraMode === 'cockpit');
+      if (v.isPlayer && (this.turnSignal === 'left' || this.turnSignal === 'right')) {
+        if (Math.abs(v.steerAngle) > 0.28) {
+          this.turnSignalWasSteering = true;
+        } else if (this.turnSignalWasSteering && Math.abs(v.steerAngle) < 0.08) {
+          this.turnSignal = 'off';
+          this.turnSignalWasSteering = false;
+        }
+      }
+
+      rig.root.visible = !(v.isPlayer && hideCockpitCar);
       rig.root.position.set(v.x, v.y, v.z);
       rig.root.rotation.y = v.heading;
       rig.chassisGroup.rotation.x = v.pitch + (v.isPlayer ? this.tiltPitchNorm * 0.02 : 0);
@@ -1907,10 +3067,21 @@ export class StreetRacingEngine {
         wheel.rotation.x = v.wheelSpin;
       }
 
-      rig.tailLightMaterial.emissiveIntensity = v.braking ? 4.2 : 1.3;
-      if (v.isPlayer) {
-        rig.headLightMaterial.emissiveIntensity = this.headlightsOn ? 3.8 : 0.35;
-      }
+      const leftSignalOn = v.isPlayer
+        ? blinkOn && (this.turnSignal === 'left' || this.turnSignal === 'hazard')
+        : blinkOn && v.steerAngle > 0.16;
+      const rightSignalOn = v.isPlayer
+        ? blinkOn && (this.turnSignal === 'right' || this.turnSignal === 'hazard')
+        : blinkOn && v.steerAngle < -0.16;
+
+      rig.setLightingState({
+        headlightsOn: v.isPlayer ? this.headlightsOn : true,
+        braking: v.braking,
+        reversing: v.gear === -1,
+        leftSignalOn,
+        rightSignalOn,
+        nightOrRain: isNightOrRain,
+      });
 
       for (const flame of rig.nitroFlames) {
         flame.visible = v.nitroActive;
@@ -2001,16 +3172,65 @@ export class StreetRacingEngine {
     const player = this.vehicles.find((v) => v.isPlayer);
     if (!player) return;
 
+    const isFreeRoam =
+      this.raceMode === 'open_world' || this.raceMode === 'police_chase';
+    if (isFreeRoam && this.controlMode === 'on_foot') {
+      const c = this.characterState;
+      const fx = Math.sin(this.onFootCamYaw);
+      const fz = Math.cos(this.onFootCamYaw);
+      this.camera.fov = damp(this.camera.fov, 60, 6, dt);
+      this.camera.updateProjectionMatrix();
+
+      _camTargetPos.set(c.x - fx * 4.6, c.y + 2.15, c.z - fz * 4.6);
+      this.camera.position.x = damp(this.camera.position.x, _camTargetPos.x, 9, dt);
+      this.camera.position.y = damp(this.camera.position.y, _camTargetPos.y, 9, dt);
+      this.camera.position.z = damp(this.camera.position.z, _camTargetPos.z, 9, dt);
+
+      if (this.openWorldRoadNet) {
+        const camSurf = this.openWorldRoadNet.querySurface(
+          this.camera.position.x,
+          this.camera.position.z,
+        );
+        const minCamY =
+          (camSurf.distToRoad < camSurf.halfWidth * 1.4 ? camSurf.roadY : 0) + 0.9;
+        if (this.camera.position.y < minCamY) {
+          this.camera.position.y = minCamY;
+        }
+      }
+      _camLookAt.set(c.x + fx * 1.8, c.y + 1.32, c.z + fz * 1.8);
+      this.camera.lookAt(_camLookAt);
+      return;
+    }
+
     const fx = Math.sin(player.heading);
     const fz = Math.cos(player.heading);
+
+    const accelMs2 = (player.speedMs - this.prevPlayerSpeedMs) / Math.max(0.008, dt);
+    this.prevPlayerSpeedMs = player.speedMs;
+    this.speedAccelOffset = damp(
+      this.speedAccelOffset,
+      clamp(accelMs2 * 0.055, -0.55, 0.85),
+      5.5,
+      dt,
+    );
 
     // Dynamic speed-reactive FOV
     const targetFov =
       this.cameraMode === 'cockpit'
         ? 64 + clamp(player.speedKmh / 320, 0, 1) * 10 + (player.nitroActive ? 5 : 0)
-        : 58 + clamp(player.speedKmh / 320, 0, 1) * 14 + (player.nitroActive ? 6 : 0);
+        : this.cameraMode === 'rear'
+          ? 56 + clamp(player.speedKmh / 320, 0, 1) * 10
+          : 58 + clamp(player.speedKmh / 320, 0, 1) * 14 + (player.nitroActive ? 6 : 0);
     this.camera.fov = damp(this.camera.fov, targetFov, 6, dt);
     this.camera.updateProjectionMatrix();
+
+    if (this.lookBackHeld) {
+      _camTargetPos.set(player.x - fx * 0.35, player.y + 1.52, player.z - fz * 0.35);
+      _camLookAt.set(player.x - fx * 22, player.y + 0.95, player.z - fz * 22);
+      this.camera.position.copy(_camTargetPos);
+      this.camera.lookAt(_camLookAt);
+      return;
+    }
 
     if (this.cameraMode === 'cockpit') {
       const rx = -fz;
@@ -2046,13 +3266,15 @@ export class StreetRacingEngine {
       return;
     }
 
-    const dist = this.cameraMode === 'far' ? 9.4 : 6.8;
-    const height = this.cameraMode === 'far' ? 3.8 : 2.65;
+    const isRearCam = this.cameraMode === 'rear';
+    const dist =
+      (isRearCam ? 4.5 : this.cameraMode === 'far' ? 9.4 : 6.8) + this.speedAccelOffset;
+    const height = isRearCam ? 1.34 : this.cameraMode === 'far' ? 3.8 : 2.65;
 
     _camTargetPos.set(player.x - fx * dist, player.y + height, player.z - fz * dist);
-    this.camera.position.x = damp(this.camera.position.x, _camTargetPos.x, 8.5, dt);
-    this.camera.position.y = damp(this.camera.position.y, _camTargetPos.y, 7.5, dt);
-    this.camera.position.z = damp(this.camera.position.z, _camTargetPos.z, 8.5, dt);
+    this.camera.position.x = damp(this.camera.position.x, _camTargetPos.x, isRearCam ? 9.5 : 8.5, dt);
+    this.camera.position.y = damp(this.camera.position.y, _camTargetPos.y, isRearCam ? 8.5 : 7.5, dt);
+    this.camera.position.z = damp(this.camera.position.z, _camTargetPos.z, isRearCam ? 9.5 : 8.5, dt);
 
     if ((this.raceMode === 'open_world' || this.raceMode === 'police_chase') && this.openWorldRoadNet) {
       const camSurf = this.openWorldRoadNet.querySurface(
@@ -2070,9 +3292,17 @@ export class StreetRacingEngine {
       this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
       this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.6;
       this.cameraShake = damp(this.cameraShake, 0, 12, dt);
+    } else if (player.speedKmh > 120 && !this.isSoftwareGl) {
+      const speedShake = clamp((player.speedKmh - 120) / 200, 0, 1) * 0.018;
+      this.camera.position.x += Math.sin(this.elapsedSec * 42) * speedShake;
+      this.camera.position.y += Math.cos(this.elapsedSec * 53) * speedShake * 0.65;
     }
 
-    _camLookAt.set(player.x + fx * 6.5, player.y + 1.05, player.z + fz * 6.5);
+    _camLookAt.set(
+      player.x + fx * (isRearCam ? 3.8 : 6.5),
+      player.y + (isRearCam ? 0.82 : 1.05),
+      player.z + fz * (isRearCam ? 3.8 : 6.5),
+    );
     this.camera.lookAt(_camLookAt);
   }
 
@@ -2099,10 +3329,15 @@ export class StreetRacingEngine {
     let openWorldSnapshot = undefined;
     const isFreeRoamMode = this.raceMode === 'open_world' || this.raceMode === 'police_chase';
     if (isFreeRoamMode && player) {
+      const refX = this.controlMode === 'on_foot' ? this.characterState.x : player.x;
+      const refZ = this.controlMode === 'on_foot' ? this.characterState.z : player.z;
+      const refHeading =
+        this.controlMode === 'on_foot' ? this.characterState.heading : player.heading;
+
       let currentCity = OPEN_WORLD_CITIES[0];
       let bestCityDist = Infinity;
       for (const c of OPEN_WORLD_CITIES) {
-        const d = Math.hypot(player.x - c.centerX, player.z - c.centerZ);
+        const d = Math.hypot(refX - c.centerX, refZ - c.centerZ);
         if (d < bestCityDist) {
           bestCityDist = d;
           currentCity = c;
@@ -2115,11 +3350,43 @@ export class StreetRacingEngine {
       let wpDist = 0;
       let wpDelta = 0;
       if (wpLoc) {
-        const dx = wpLoc.x - player.x;
-        const dz = wpLoc.z - player.z;
+        const dx = wpLoc.x - refX;
+        const dz = wpLoc.z - refZ;
         wpDist = Math.round(Math.hypot(dx, dz));
         const bearing = Math.atan2(dx, dz);
-        wpDelta = normalizeAngle(bearing - player.heading);
+        wpDelta = normalizeAngle(bearing - refHeading);
+      }
+
+      let lifeState: LifeSimulatorHudState | undefined = undefined;
+      if (this.taxiLifeManager) {
+        const taxiLife = this.taxiLifeManager.getSnapshot();
+        lifeState = {
+          controlMode: this.controlMode,
+          character: { ...this.characterState },
+          nearVehicle: canEnterVehicle(this.characterState, player),
+          canExitVehicle: this.controlMode === 'driving' && player.speedKmh <= 25,
+          vehicleX: player.x,
+          vehicleZ: player.z,
+          fuelPct: Math.round(this.openWorldFuelPct),
+          fuelCapacityLiters: this.fuelCapacityLiters,
+          vehicleHealthPct: Math.round(this.openWorldVehicleHealth),
+          nearFuelStation: this.openWorldNearbyLoc?.type === 'fuel_station',
+          nearGarage: this.openWorldNearbyLoc?.type === 'garage',
+          taxiServiceOnline: taxiLife.taxiServiceOnline,
+          activeBooking: taxiLife.activeBooking,
+          availableRequests: taxiLife.availableRequests,
+          tripHistory: taxiLife.tripHistory,
+          navigationRoutePoints: taxiLife.navigationRoutePoints,
+          nextTurnHint: taxiLife.nextTurnHint,
+          routeDistanceRemainingM: taxiLife.routeDistanceRemainingM,
+          passengerStatusText: taxiLife.passengerStatusText,
+          passengerBoardingPct: taxiLife.passengerBoardingPct,
+          passengerX: taxiLife.passengerNpc.visible ? taxiLife.passengerNpc.x : null,
+          passengerZ: taxiLife.passengerNpc.visible ? taxiLife.passengerNpc.z : null,
+          canConfirmPickup: taxiLife.canConfirmPickup,
+          canConfirmDropoff: taxiLife.canConfirmDropoff,
+          navigation: taxiLife.navigation,
+        };
       }
 
       openWorldSnapshot = {
@@ -2140,7 +3407,75 @@ export class StreetRacingEngine {
         driftScore: this.openWorldDriftScore,
         bestTrapSpeedKmh: this.openWorldBestTrapKmh,
         nearbyLocation: this.openWorldNearbyLoc,
+        life: lifeState,
       };
+    }
+
+    let taxiSnapshot: TaxiTelemetryState | undefined = undefined;
+    if (this.raceMode === 'taxi' && player) {
+      const targetPos =
+        this.taxiPhase === 'on_trip' ? this.taxiDropoffPos : this.taxiPickupPos;
+      const dx = targetPos.x - player.x;
+      const dz = targetPos.z - player.z;
+      const distanceMeters = Math.round(Math.hypot(dx, dz));
+      const bearing = Math.atan2(dx, dz);
+      const headingDeltaRad = normalizeAngle(bearing - player.heading);
+      const baseFareTaka = this.taxiPickupStop.baseFareTaka;
+      const runningDistFare =
+        this.taxiPhase === 'on_trip'
+          ? Math.round(this.taxiTripDistanceM * 0.28)
+          : 0;
+      const currentFareTaka = Math.round(
+        (baseFareTaka + runningDistFare) * this.taxiFareMultiplier,
+      );
+      const boardingDuration = this.taxiPhase === 'on_trip' ? 0.95 : 1.1;
+
+      taxiSnapshot = {
+        phase: this.taxiPhase,
+        pickupStopName: this.taxiPickupStop.name,
+        pickupBengaliName: this.taxiPickupStop.bengaliName,
+        dropoffStopName: this.taxiDropoffStop.name,
+        dropoffBengaliName: this.taxiDropoffStop.bengaliName,
+        targetX: targetPos.x,
+        targetZ: targetPos.z,
+        distanceMeters,
+        headingDeltaRad,
+        currentFareTaka,
+        baseFareTaka: Math.round(baseFareTaka * this.taxiFareMultiplier),
+        tipTaka: Math.round(this.taxiTipTaka * this.taxiFareMultiplier),
+        boardingProgress: clamp(this.taxiBoardingSec / boardingDuration, 0, 1),
+        tripsCompleted: this.taxiTripsCompleted,
+        shiftEarningsTaka: this.taxiShiftEarningsTaka,
+        fareMultiplier: this.taxiFareMultiplier,
+        lastTripSummary: this.taxiLastTripSummary,
+      };
+    }
+
+    const racerDots = this.vehicles.map((v) => {
+      const s = standings.find((st) => st.id === v.id);
+      return {
+        id: v.id,
+        label: v.label,
+        x: v.x,
+        z: v.z,
+        isPlayer: v.isPlayer,
+        position: s?.position ?? 1,
+        color: v.paintColor,
+      };
+    });
+
+    if (this.raceMode === 'taxi' && this.taxiScene) {
+      for (const tu of this.taxiScene.trafficUnits) {
+        racerDots.push({
+          id: tu.id,
+          label: tu.kind,
+          x: tu.x,
+          z: tu.z,
+          isPlayer: false,
+          position: 2,
+          color: tu.kind === 'cng' ? '#10B981' : tu.kind === 'bus' ? '#EF4444' : '#94A3B8',
+        });
+      }
     }
 
     this.callbacks.onTelemetry({
@@ -2167,26 +3502,30 @@ export class StreetRacingEngine {
         isFreeRoamMode ? this.openWorldVehicleHealth : this.raceVehicleHealth,
       ),
       headlightsOn: this.headlightsOn,
+      turnSignal: this.turnSignal,
+      reversing: (player?.gear ?? 0) === -1,
+      braking: player?.braking ?? false,
+      autoQualityActive: this.autoQualityScaling,
+      effectiveGraphicsPreset: this.graphicsPreset,
       driftScore: isFreeRoamMode ? this.openWorldDriftScore : this.raceDriftScore,
       lightningActive: this.lightningFlashIntensity > 0.25,
       steerAngle: player?.steerAngle ?? 0,
-      playerX: player?.x ?? 0,
-      playerZ: player?.z ?? 0,
-      playerHeading: player?.heading ?? 0,
+      playerX:
+        isFreeRoamMode && this.controlMode === 'on_foot'
+          ? this.characterState.x
+          : (player?.x ?? 0),
+      playerZ:
+        isFreeRoamMode && this.controlMode === 'on_foot'
+          ? this.characterState.z
+          : (player?.z ?? 0),
+      playerHeading:
+        isFreeRoamMode && this.controlMode === 'on_foot'
+          ? this.characterState.heading
+          : (player?.heading ?? 0),
       trackProgress: player?.trackProgress ?? 0,
       openWorld: openWorldSnapshot,
-      racerDots: this.vehicles.map((v) => {
-        const s = standings.find((st) => st.id === v.id);
-        return {
-          id: v.id,
-          label: v.label,
-          x: v.x,
-          z: v.z,
-          isPlayer: v.isPlayer,
-          position: s?.position ?? 1,
-          color: v.paintColor,
-        };
-      }),
+      taxi: taxiSnapshot,
+      racerDots,
       standings,
     });
   }
@@ -2199,8 +3538,65 @@ export class StreetRacingEngine {
     if (e.code === 'KeyC' && this.sceneMode === 'race') {
       this.cycleCameraMode();
     }
+    if (e.code === 'KeyB' && this.sceneMode === 'race') {
+      this.lookBackHeld = true;
+    }
+    if (e.code === 'BracketLeft' && this.sceneMode === 'race') {
+      this.setTurnSignal('left');
+    }
+    if (e.code === 'BracketRight' && this.sceneMode === 'race') {
+      this.setTurnSignal('right');
+    }
+    if (e.code === 'Semicolon' && this.sceneMode === 'race') {
+      this.setTurnSignal('hazard');
+    }
     if (e.code === 'KeyL' && this.sceneMode === 'race') {
       this.toggleHeadlights();
+    }
+    if (e.code === 'KeyH' && this.sceneMode === 'race') {
+      this.audio.playHorn();
+    }
+    if (
+      e.code === 'KeyE' &&
+      this.sceneMode === 'race' &&
+      (this.raceMode === 'open_world' || this.raceMode === 'police_chase')
+    ) {
+      this.toggleEnterExitVehicle();
+    }
+    if (
+      e.code === 'KeyF' &&
+      this.sceneMode === 'race' &&
+      (this.raceMode === 'open_world' || this.raceMode === 'police_chase')
+    ) {
+      this.interactWithWorld();
+    }
+    if (
+      e.code === 'KeyG' &&
+      this.sceneMode === 'race' &&
+      (this.raceMode === 'open_world' || this.raceMode === 'police_chase')
+    ) {
+      const snap = this.taxiLifeManager?.getSnapshot();
+      if (snap?.canConfirmPickup) {
+        this.confirmTaxiPickup();
+      } else if (snap?.canConfirmDropoff) {
+        this.confirmTaxiDropoff();
+      } else if (snap?.activeBooking) {
+        const isDrop =
+          snap.activeBooking.status === 'PASSENGER_ONBOARD' ||
+          snap.activeBooking.status === 'DRIVING_TO_DESTINATION';
+        if (isDrop) {
+          this.confirmTaxiDropoff();
+        } else {
+          this.confirmTaxiPickup();
+        }
+      }
+    }
+    if (
+      e.code === 'KeyT' &&
+      this.sceneMode === 'race' &&
+      (this.raceMode === 'open_world' || this.raceMode === 'police_chase')
+    ) {
+      this.callbacks.onPhoneToggle?.();
     }
     if (
       e.code === 'KeyM' &&
@@ -2220,10 +3616,14 @@ export class StreetRacingEngine {
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.heldKeys.delete(e.code);
+    if (e.code === 'KeyB') {
+      this.lookBackHeld = false;
+    }
   };
 
   private onWindowBlur = () => {
     this.heldKeys.clear();
+    this.lookBackHeld = false;
   };
 
   private resizeTimer = 0;
@@ -2342,13 +3742,32 @@ export class StreetRacingEngine {
   private onPointerDown = (e: PointerEvent) => {
     this.audio.unlockAndStart();
     if (this.sceneMode !== 'showcase' || !this.showcaseInteractive) return;
+    this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activeTouchPointers.size === 2) {
+      const pts = Array.from(this.activeTouchPointers.values());
+      this.pinchStartDistance = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      this.pinchStartZoom = this.showcaseTargetDist;
+      this.isDragging = false;
+      return;
+    }
     this.isDragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (!this.isDragging || this.sceneMode !== 'showcase') return;
+    if (this.sceneMode !== 'showcase') return;
+    if (this.activeTouchPointers.has(e.pointerId)) {
+      this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (this.activeTouchPointers.size === 2 && this.pinchStartDistance > 10) {
+      const pts = Array.from(this.activeTouchPointers.values());
+      const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const scale = this.pinchStartDistance / Math.max(10, curDist);
+      this.showcaseTargetDist = clamp(this.pinchStartZoom * scale, 3.0, 8.2);
+      return;
+    }
+    if (!this.isDragging) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
@@ -2357,8 +3776,22 @@ export class StreetRacingEngine {
     this.showcaseTargetPitch = clamp(this.showcaseTargetPitch + dy * 0.005, 0.08, 0.65);
   };
 
-  private onPointerUp = () => {
+  private onPointerUp = (e: PointerEvent) => {
+    this.activeTouchPointers.delete(e.pointerId);
+    if (this.activeTouchPointers.size < 2) {
+      this.pinchStartDistance = 0;
+    }
     this.isDragging = false;
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (this.sceneMode !== 'showcase' || !this.showcaseInteractive) return;
+    e.preventDefault();
+    this.showcaseTargetDist = clamp(
+      this.showcaseTargetDist + e.deltaY * 0.004,
+      3.0,
+      8.2,
+    );
   };
 
   private attachMotionListeners(): void {
@@ -2378,6 +3811,7 @@ export class StreetRacingEngine {
     window.addEventListener('touchstart', this.onTouchUnlock, { passive: true });
     this.attachMotionListeners();
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
@@ -2398,6 +3832,7 @@ export class StreetRacingEngine {
     window.removeEventListener('deviceorientation', this.onDeviceOrientation);
     window.removeEventListener('devicemotion', this.onDeviceMotion);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);

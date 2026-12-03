@@ -3,6 +3,7 @@ import type {
   CareerChallenge,
   DhakaLocationZone,
   DhakaMapPin,
+  DhakaTaxiStop,
   GameConfig,
   MissionDefinition,
   StoreBundleDefinition,
@@ -25,16 +26,20 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
 };
 
 export const DEFAULT_PAINT: VehiclePaintConfig = {
-  bodyColor: '#0B0D12',
-  caliperColor: '#F97316',
-  rimColor: '#11131A',
-  rimStyle: 'split_10',
-  spoilerStyle: 'swan_neck',
-  finish: 'metallic',
-  bodyKit: 'street',
-  neonColor: '#06B6D4',
-  windowTint: 'smoke',
-  vinylStyle: 'cyber_slash',
+  bodyColor: '#FACC15',
+  caliperColor: '#111827',
+  rimColor: '#334155',
+  rimStyle: 'mesh_5',
+  spoilerStyle: 'none',
+  finish: 'gloss',
+  bodyKit: 'stock',
+  neonColor: 'none',
+  windowTint: 'clear',
+  vinylStyle: 'clean',
+  taillightStyle: 'signature_led',
+  exhaustStyle: 'dual',
+  tireStyle: 'street_sport',
+  weatherWear: 10,
 };
 
 export const DEFAULT_UPGRADES: VehicleUpgrades = {
@@ -56,25 +61,25 @@ export const VEHICLE_CATALOG: VehicleCatalogEntry[] = [
     manufacturer: 'JAHID CAR',
     model: 'JAHID CAR',
     category: 'Sports Cars',
-    bodyStyle: 'supercar',
+    bodyStyle: 'sedan',
     year: 2026,
     priceCoins: 0,
     unlockLevel: 1,
     specifications: {
-      topSpeedKmh: 256,
-      acceleration: 70,
-      handling: 76,
-      braking: 74,
-      weightKg: 1380,
-      nitroCapacity: 75,
-      powerHp: 480,
+      topSpeedKmh: 215,
+      acceleration: 68,
+      handling: 82,
+      braking: 80,
+      weightKg: 1320,
+      nitroCapacity: 70,
+      powerHp: 220,
     },
     assetUrl: '/assets/vehicles/sr_apex_gt.glb',
     thumbnailUrl: '/assets/thumbnails/sr_apex_gt.png',
     licenseStatus: 'original_placeholder',
     licenseReference: 'ORIGINAL_STUDIO_ASSET_V1',
     published: true,
-    defaultColor: '#0B0D12',
+    defaultColor: '#FACC15',
   },
   {
     vehicleId: 'sr_vortex_m8',
@@ -320,7 +325,24 @@ export function computeEffectiveVehicleSpecs(
 }
 
 export function getUpgradeCost(currentLevel: number): number {
-  return (currentLevel + 1) * 450;
+  return (currentLevel + 1) * 300;
+}
+
+export function computeTaxiFareMultiplier(
+  upgrades: VehicleUpgrades,
+  catalogCar?: VehicleCatalogEntry,
+): number {
+  const upgradeSum =
+    (upgrades.engineLevel ?? 0) +
+    (upgrades.turboLevel ?? 0) +
+    (upgrades.brakesLevel ?? 0) +
+    (upgrades.handlingLevel ?? 0) +
+    (upgrades.nitroLevel ?? 0);
+  const carTierBonus = Math.min(
+    0.4,
+    Math.floor((catalogCar?.priceCoins ?? 0) / 2500) * 0.08,
+  );
+  return Number((1 + upgradeSum * 0.06 + carTierBonus).toFixed(2));
 }
 
 export const TRACK_CATALOG: TrackDefinition[] = [
@@ -719,6 +741,20 @@ export const DHAKA_LANDMARK_PINS: DhakaMapPin[] = [
   { pinId: 'old_dhaka', label: 'Old Dhaka', bengaliLabel: 'পুরান ঢাকা', zoneId: 'old_dhaka', category: 'zone', mapCoords: { xPct: 91, yPct: 56 } },
 ];
 
+export const DHAKA_TAXI_STOPS: DhakaTaxiStop[] = [
+  { stopId: 'banani_road_11', name: 'Banani Road 11', bengaliName: 'বনানী ১১ নং রোড', zoneId: 'banani', sampleIndex: 4, side: -1, baseFareTaka: 140 },
+  { stopId: 'brac_university', name: 'BRAC University Gate', bengaliName: 'ব্র্যাক বিশ্ববিদ্যালয়', zoneId: 'banani', sampleIndex: 13, side: -1, baseFareTaka: 150 },
+  { stopId: 'farmgate_metro', name: 'Farmgate Metro MRT-6', bengaliName: 'ফার্মগেট মেট্রো স্টেশন', zoneId: 'motijheel', sampleIndex: 22, side: -1, baseFareTaka: 160 },
+  { stopId: 'shahjalal_airport', name: 'Shahjalal Airport T3', bengaliName: 'শাহজালাল বিমানবন্দর T3', zoneId: 'airport_road', sampleIndex: 45, side: -1, baseFareTaka: 240 },
+  { stopId: 'hatirjheel_arch', name: 'Hatirjheel Link Bridge', bengaliName: 'হাতিরঝিল ব্রিজ', zoneId: 'gulshan', sampleIndex: 76, side: -1, baseFareTaka: 180 },
+  { stopId: 'mirpur_stadium', name: 'Mirpur Cricket Stadium', bengaliName: 'মিরপুর স্টেডিয়াম', zoneId: 'uttara', sampleIndex: 106, side: -1, baseFareTaka: 190 },
+  { stopId: 'gulshan_circle', name: 'Gulshan Circle 2', bengaliName: 'গুলশান সার্কেল ২', zoneId: 'gulshan', sampleIndex: 136, side: -1, baseFareTaka: 180 },
+  { stopId: 'shapla_chattar', name: 'Motijheel Shapla Chattar', bengaliName: 'মতিঝিল শাপলা চত্বর', zoneId: 'motijheel', sampleIndex: 166, side: -1, baseFareTaka: 200 },
+  { stopId: 'lalbagh_fort', name: 'Old Dhaka Lalbagh Fort', bengaliName: 'পুরান ঢাকা লালবাগ', zoneId: 'old_dhaka', sampleIndex: 196, side: -1, baseFareTaka: 210 },
+  { stopId: 'jatiya_sangsad', name: 'Jatiya Sangsad Bhaban', bengaliName: 'জাতীয় সংসদ ভবন', zoneId: 'dhanmondi', sampleIndex: 220, side: -1, baseFareTaka: 170 },
+  { stopId: 'shaheed_minar', name: 'Dhaka Univ / Shaheed Minar', bengaliName: 'শহীদ মিনার · ঢাবি', zoneId: 'dhanmondi', sampleIndex: 232, side: -1, baseFareTaka: 160 },
+];
+
 export const MISSIONS_CATALOG: MissionDefinition[] = [
   {
     missionId: 'mission_rookie_sprint',
@@ -845,6 +881,8 @@ export {
   OPEN_WORLD_CITIES,
   OPEN_WORLD_ROAD_SEGMENTS,
   OPEN_WORLD_LOCATIONS,
+  METRO_TAXI_STANDS,
 } from './openWorldConfig';
+
 
 

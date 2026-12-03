@@ -186,6 +186,70 @@ export class RacingAudioEngine {
     osc.stop(t + 0.11);
   }
 
+  public playTaxiChime(kind: 'pickup' | 'dropoff'): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const notes = kind === 'pickup' ? [523.25, 659.25] : [587.33, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const start = t + idx * 0.09;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.22, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    });
+  }
+
+  public playHorn(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    for (const freq of [392, 493.88]) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    }
+  }
+
+  public playNavTone(kind: 'turn' | 'arrived' | 'recalculate', volume = 0.8): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const vol = Math.max(0.02, Math.min(1, volume)) * 0.18;
+    const freqs =
+      kind === 'arrived'
+        ? [659.25, 880, 1046.5]
+        : kind === 'recalculate'
+          ? [349.23, 440]
+          : [587.33];
+
+    freqs.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const start = t + idx * 0.08;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(vol, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

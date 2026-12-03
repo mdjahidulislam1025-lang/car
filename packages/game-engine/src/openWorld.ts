@@ -52,7 +52,9 @@ export interface OpenWorldEnvironmentHandle {
   dispose: () => void;
 }
 
-function createSkyTexture(mode: 'day' | 'sunset' | 'night'): THREE.CanvasTexture {
+function createSkyTexture(
+  mode: 'day' | 'sunrise' | 'cloudy' | 'sunset' | 'night',
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 512;
@@ -66,6 +68,20 @@ function createSkyTexture(mode: 'day' | 'sunset' | 'night'): THREE.CanvasTexture
     grad.addColorStop(0.57, '#e0f2fe');
     grad.addColorStop(0.72, '#94a3b8');
     grad.addColorStop(1.0, '#334155');
+  } else if (mode === 'sunrise') {
+    grad.addColorStop(0.0, '#1e3a8a');
+    grad.addColorStop(0.24, '#38bdf8');
+    grad.addColorStop(0.44, '#fbcfe8');
+    grad.addColorStop(0.54, '#fde047');
+    grad.addColorStop(0.64, '#fb923c');
+    grad.addColorStop(1.0, '#334155');
+  } else if (mode === 'cloudy') {
+    grad.addColorStop(0.0, '#334155');
+    grad.addColorStop(0.30, '#475569');
+    grad.addColorStop(0.50, '#94a3b8');
+    grad.addColorStop(0.62, '#cbd5e1');
+    grad.addColorStop(0.78, '#64748b');
+    grad.addColorStop(1.0, '#1e293b');
   } else if (mode === 'sunset') {
     grad.addColorStop(0.0, '#17386b');
     grad.addColorStop(0.24, '#3b6ca8');
@@ -85,9 +101,10 @@ function createSkyTexture(mode: 'day' | 'sunset' | 'night'): THREE.CanvasTexture
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  if (mode === 'sunset') {
-    const sunGlow = ctx.createRadialGradient(760, 268, 12, 760, 268, 250);
-    sunGlow.addColorStop(0, 'rgba(255, 248, 220, 0.96)');
+  if (mode === 'sunset' || mode === 'sunrise') {
+    const sunX = mode === 'sunrise' ? 280 : 760;
+    const sunGlow = ctx.createRadialGradient(sunX, 268, 12, sunX, 268, 250);
+    sunGlow.addColorStop(0, 'rgba(255, 250, 230, 0.96)');
     sunGlow.addColorStop(0.22, 'rgba(254, 215, 130, 0.72)');
     sunGlow.addColorStop(0.55, 'rgba(249, 115, 22, 0.25)');
     sunGlow.addColorStop(1, 'rgba(249, 115, 22, 0)');
@@ -95,17 +112,18 @@ function createSkyTexture(mode: 'day' | 'sunset' | 'night'): THREE.CanvasTexture
     ctx.fillRect(0, 0, 1024, 512);
   }
 
-  for (let i = 0; i < 42; i++) {
+  const cloudCount = mode === 'cloudy' ? 76 : 42;
+  for (let i = 0; i < cloudCount; i++) {
     const cx = (i * 97) % 1024;
-    const cy = 92 + ((i * 39) % 150);
+    const cy = 78 + ((i * 39) % 168);
     const cw = 84 + (i % 6) * 34;
-    const ch = 14 + (i % 4) * 8;
+    const ch = 14 + (i % 4) * 9;
     const cGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw * 0.65);
-    if (mode === 'day') {
-      cGrad.addColorStop(0, 'rgba(255,255,255,0.82)');
+    if (mode === 'day' || mode === 'cloudy') {
+      cGrad.addColorStop(0, mode === 'cloudy' ? 'rgba(226,232,240,0.72)' : 'rgba(255,255,255,0.82)');
       cGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    } else if (mode === 'sunset') {
-      cGrad.addColorStop(0, 'rgba(255,224,178,0.42)');
+    } else if (mode === 'sunset' || mode === 'sunrise') {
+      cGrad.addColorStop(0, 'rgba(255,224,178,0.45)');
       cGrad.addColorStop(1, 'rgba(255,224,178,0)');
     } else {
       cGrad.addColorStop(0, 'rgba(147,197,253,0.2)');
@@ -538,11 +556,13 @@ export function buildOpenWorldEnvironment(
   const obstacles: WorldObstacleCircle[] = [];
   const zones: StreamableZone[] = [];
 
-  // 0. Dynamic Sky Dome (Clear Day / Golden Sunset / Midnight)
+  // 0. Dynamic Sky Dome (Clear Day / Sunrise / Cloudy / Golden Sunset / Midnight)
   const skyDayTex = createSkyTexture('day');
+  const skySunriseTex = createSkyTexture('sunrise');
+  const skyCloudyTex = createSkyTexture('cloudy');
   const skySunsetTex = createSkyTexture('sunset');
   const skyNightTex = createSkyTexture('night');
-  texs.push(skyDayTex, skySunsetTex, skyNightTex);
+  texs.push(skyDayTex, skySunriseTex, skyCloudyTex, skySunsetTex, skyNightTex);
 
   const skyGeo = new THREE.SphereGeometry(1200, 32, 16);
   const skyMat = new THREE.MeshBasicMaterial({
@@ -739,7 +759,19 @@ export function buildOpenWorldEnvironment(
   const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.76 });
   const streetLampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   const signalRedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const signalAmberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   const signalGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  const crosswalkMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.55,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const shelterCanopyMat = new THREE.MeshStandardMaterial({
+    color: 0x065f46,
+    roughness: 0.35,
+    metalness: 0.45,
+  });
   mats.push(
     glassTowerMat,
     warmTowerMat,
@@ -754,7 +786,10 @@ export function buildOpenWorldEnvironment(
     palmLeafMat,
     streetLampBulbMat,
     signalRedMat,
+    signalAmberMat,
     signalGreenMat,
+    crosswalkMat,
+    shelterCanopyMat,
   );
 
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -782,6 +817,7 @@ export function buildOpenWorldEnvironment(
 
   // === ZONE 1: METRO CITY (-450, -450) — AAA Showcase Metropolitan District ===
   let metroRedLightMesh: THREE.Mesh | null = null;
+  let metroAmberLightMesh: THREE.Mesh | null = null;
   let metroGreenLightMesh: THREE.Mesh | null = null;
   {
     const z = createZone('metro_city', -450, -450);
@@ -806,7 +842,7 @@ export function buildOpenWorldEnvironment(
       const m = new THREE.Mesh(unitBoxGeo, mat);
       m.position.set(bx, -0.25, bz);
       m.scale.set(bw, bh, bd);
-      m.castShadow = preset === 'HIGH';
+      m.castShadow = preset === 'HIGH' || preset === 'ULTRA';
       z.detailGroup.add(m);
 
       // Rooftop architectural crown tier + aviation beacon cap
@@ -948,20 +984,77 @@ export function buildOpenWorldEnvironment(
       z.detailGroup.add(postL, postR, beam, board);
     }
 
-    // Live Traffic Signal Gantry at Metro Downtown Center (-450, -450)
+    // Live 3-Phase Traffic Signal Gantry at Metro Downtown Center (-450, -450)
     const sigPole = new THREE.Mesh(unitBoxGeo, steelMat);
     sigPole.position.set(-438, 0, -462);
     sigPole.scale.set(0.45, 7.2, 0.45);
     const sigBox = new THREE.Mesh(unitBoxGeo, steelMat);
-    sigBox.position.set(-441, 5.4, -461.5);
-    sigBox.scale.set(1.8, 2.6, 0.9);
-    const bulbLightGeo = new THREE.SphereGeometry(0.36, 10, 10);
+    sigBox.position.set(-441, 5.2, -461.5);
+    sigBox.scale.set(1.8, 3.1, 0.9);
+    const bulbLightGeo = new THREE.SphereGeometry(0.35, 10, 10);
     geos.push(bulbLightGeo);
     metroRedLightMesh = new THREE.Mesh(bulbLightGeo, signalRedMat);
-    metroRedLightMesh.position.set(-441, 7.2, -460.9);
+    metroRedLightMesh.position.set(-441, 7.45, -460.9);
+    metroAmberLightMesh = new THREE.Mesh(bulbLightGeo, signalAmberMat);
+    metroAmberLightMesh.position.set(-441, 6.6, -460.9);
     metroGreenLightMesh = new THREE.Mesh(bulbLightGeo, signalGreenMat);
-    metroGreenLightMesh.position.set(-441, 6.1, -460.9);
-    z.detailGroup.add(sigPole, sigBox, metroRedLightMesh, metroGreenLightMesh);
+    metroGreenLightMesh.position.set(-441, 5.75, -460.9);
+    z.detailGroup.add(sigPole, sigBox, metroRedLightMesh, metroAmberLightMesh, metroGreenLightMesh);
+
+    // Zebra Pedestrian Crosswalks & Bus/Taxi Shelters at Metro Downtown intersections
+    const cwStripeGeo = new THREE.PlaneGeometry(0.65, 3.4);
+    cwStripeGeo.rotateX(-Math.PI / 2);
+    geos.push(cwStripeGeo);
+    const cwCenters: Array<[number, number, number]> = [
+      [-436, -450, 0],
+      [-464, -450, 0],
+      [-450, -436, Math.PI * 0.5],
+      [-450, -464, Math.PI * 0.5],
+    ];
+    const cwTotal = cwCenters.length * 8;
+    const cwInst = new THREE.InstancedMesh(cwStripeGeo, crosswalkMat, cwTotal);
+    const cwDummy = new THREE.Object3D();
+    let cwIdx = 0;
+    for (const [cx, cz, rotY] of cwCenters) {
+      for (let s = 0; s < 8; s++) {
+        const offset = -5.6 + s * 1.6;
+        cwDummy.position.set(
+          cx + (rotY === 0 ? 0 : offset),
+          0.075,
+          cz + (rotY === 0 ? offset : 0),
+        );
+        cwDummy.rotation.set(0, rotY, 0);
+        cwDummy.updateMatrix();
+        cwInst.setMatrixAt(cwIdx++, cwDummy.matrix);
+      }
+    }
+    cwInst.computeBoundingSphere();
+    z.detailGroup.add(cwInst);
+
+    // Bus Stop & Taxi Stand Shelters along main Metro City avenues
+    const standBannerTex = createSkySignTex('TAXI & BUS STOP', '#065f46', '#fde047', 'PICKUP ZONE');
+    texs.push(standBannerTex);
+    const standBannerMat = new THREE.MeshBasicMaterial({ map: standBannerTex });
+    mats.push(standBannerMat);
+    for (const [sx, sz, rotY] of [
+      [-418, -464, 0],
+      [-482, -436, Math.PI],
+      [-544, -464, 0],
+      [-355, -436, Math.PI],
+    ] as const) {
+      const canopy = new THREE.Mesh(unitBoxGeo, shelterCanopyMat);
+      canopy.position.set(sx, 2.7, sz);
+      canopy.rotation.y = rotY;
+      canopy.scale.set(7.4, 0.28, 2.4);
+      const backWall = new THREE.Mesh(unitBoxGeo, steelMat);
+      backWall.position.set(sx, 0.1, sz + (rotY === 0 ? -0.95 : 0.95));
+      backWall.scale.set(7.0, 2.6, 0.22);
+      const sign = new THREE.Mesh(unitBoxGeo, standBannerMat);
+      sign.position.set(sx, 3.05, sz);
+      sign.rotation.y = rotY;
+      sign.scale.set(5.4, 0.9, 0.26);
+      z.detailGroup.add(canopy, backWall, sign);
+    }
 
     // Streetlights along both Metro Downtown axes
     const lampCount = 24;
@@ -1368,6 +1461,12 @@ export function buildOpenWorldEnvironment(
     });
     mats.push(paintMat);
 
+    const plateBasicMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    mats.push(plateBasicMat);
+    const podLampGeo = new THREE.BoxGeometry(0.42, 0.12, 0.08);
+    const plateSmallGeo = new THREE.BoxGeometry(0.48, 0.13, 0.04);
+    geos.push(podLampGeo, plateSmallGeo);
+
     if (unit.archetype === 'bus') {
       const b = new THREE.Mesh(busBodyGeo, paintMat);
       b.position.y = 1.68;
@@ -1378,11 +1477,16 @@ export function buildOpenWorldEnvironment(
       win.position.set(0, 2.08, 0.1);
       const ac = new THREE.Mesh(busAcGeo, concreteMat);
       ac.position.set(0, 3.0, 0);
-      const hl = new THREE.Mesh(tailGeo, headBasicMat);
-      hl.position.set(0, 0.82, 4.32);
-      const t = new THREE.Mesh(tailGeo, tailBasicMat);
-      t.position.set(0, 0.88, -4.32);
-      g.add(b, skirt, win, ac, hl, t);
+      for (const sx of [-0.92, 0.92]) {
+        const hl = new THREE.Mesh(podLampGeo, headBasicMat);
+        hl.position.set(sx, 0.82, 4.32);
+        const tl = new THREE.Mesh(podLampGeo, tailBasicMat);
+        tl.position.set(sx, 0.88, -4.32);
+        g.add(hl, tl);
+      }
+      const plate = new THREE.Mesh(plateSmallGeo, plateBasicMat);
+      plate.position.set(0, 0.62, -4.34);
+      g.add(b, skirt, win, ac, plate);
     } else if (unit.archetype === 'truck') {
       const cab = new THREE.Mesh(truckCabGeo, paintMat);
       cab.position.set(0, 1.35, 2.6);
@@ -1391,11 +1495,14 @@ export function buildOpenWorldEnvironment(
       cabWin.position.set(0, 1.8, 3.35);
       const bed = new THREE.Mesh(truckBedGeo, concreteMat);
       bed.position.set(0, 1.4, -1.6);
-      const hl = new THREE.Mesh(tailGeo, headBasicMat);
-      hl.position.set(0, 0.72, 3.87);
-      const tl = new THREE.Mesh(tailGeo, tailBasicMat);
-      tl.position.set(0, 0.72, -4.42);
-      g.add(cab, cabWin, bed, hl, tl);
+      for (const sx of [-0.88, 0.88]) {
+        const hl = new THREE.Mesh(podLampGeo, headBasicMat);
+        hl.position.set(sx, 0.72, 3.87);
+        const tl = new THREE.Mesh(podLampGeo, tailBasicMat);
+        tl.position.set(sx, 0.72, -4.42);
+        g.add(hl, tl);
+      }
+      g.add(cab, cabWin, bed);
     } else if (unit.archetype === 'motorcycle') {
       const m = new THREE.Mesh(motoChassisGeo, paintMat);
       m.position.y = 0.62;
@@ -1427,10 +1534,13 @@ export function buildOpenWorldEnvironment(
       const hl = new THREE.Mesh(lampGeo, headBasicMat);
       hl.scale.set(0.65, 1, 1);
       hl.position.set(0, 0.64, 1.24);
-      const tl = new THREE.Mesh(tailGeo, tailBasicMat);
-      tl.scale.set(0.75, 1, 1);
-      tl.position.set(0, 0.6, -1.24);
-      g.add(lower, cab, ws, hl, tl);
+      for (const sx of [-0.46, 0.46]) {
+        const tl = new THREE.Mesh(podLampGeo, tailBasicMat);
+        tl.scale.set(0.65, 0.9, 1);
+        tl.position.set(sx, 0.62, -1.24);
+        g.add(tl);
+      }
+      g.add(lower, cab, ws, hl);
     } else {
       const b = new THREE.Mesh(carBodyGeo, paintMat);
       b.position.y = 0.56;
@@ -1438,11 +1548,16 @@ export function buildOpenWorldEnvironment(
       c.position.set(0, 1.1, -0.15);
       const r = new THREE.Mesh(carRoofGeo, paintMat);
       r.position.set(0, 1.38, -0.18);
-      const hl = new THREE.Mesh(tailGeo, headBasicMat);
-      hl.position.set(0, 0.64, 2.2);
-      const t = new THREE.Mesh(tailGeo, tailBasicMat);
-      t.position.set(0, 0.66, -2.2);
-      g.add(b, c, r, hl, t);
+      for (const sx of [-0.66, 0.66]) {
+        const hl = new THREE.Mesh(podLampGeo, headBasicMat);
+        hl.position.set(sx, 0.62, 2.2);
+        const tl = new THREE.Mesh(podLampGeo, tailBasicMat);
+        tl.position.set(sx, 0.70, -2.2);
+        g.add(hl, tl);
+      }
+      const rearPlate = new THREE.Mesh(plateSmallGeo, plateBasicMat);
+      rearPlate.position.set(0, 0.48, -2.2);
+      g.add(b, c, r, rearPlate);
       for (const [wx, wz] of [
         [-0.86, 1.3],
         [0.86, 1.3],
@@ -1525,14 +1640,27 @@ export function buildOpenWorldEnvironment(
     const isNight = weather === 'night';
     const isRain = weather === 'rain';
     const isSunset = weather === 'sunset';
+    const isSunrise = weather === 'sunrise';
+    const isCloudy = weather === 'cloudy' || weather === 'fog';
 
-    skyMat.map = isNight || isRain ? skyNightTex : isSunset ? skySunsetTex : skyDayTex;
+    skyMat.map =
+      isNight || isRain
+        ? skyNightTex
+        : isSunset
+          ? skySunsetTex
+          : isSunrise
+            ? skySunriseTex
+            : isCloudy
+              ? skyCloudyTex
+              : skyDayTex;
     skyMat.needsUpdate = true;
 
-    roadMat.roughness = isRain ? 0.14 : isNight ? 0.24 : 0.34;
-    roadMat.metalness = isRain ? 0.45 : isNight ? 0.36 : 0.28;
+    roadMat.roughness = isRain ? 0.09 : isNight ? 0.22 : isCloudy ? 0.42 : 0.34;
+    roadMat.metalness = isRain ? 0.52 : isNight ? 0.38 : 0.26;
+    roadMat.clearcoat = isRain ? 1.0 : isNight ? 0.72 : 0.52;
+    roadMat.clearcoatRoughness = isRain ? 0.05 : 0.22;
 
-    const emInt = isNight ? 0.85 : isSunset ? 0.38 : isRain ? 0.48 : 0.18;
+    const emInt = isNight ? 0.9 : isSunset ? 0.44 : isRain ? 0.56 : isSunrise ? 0.3 : 0.18;
     glassTowerMat.emissiveIntensity = emInt;
     warmTowerMat.emissiveIntensity = emInt;
     hotelTowerMat.emissiveIntensity = emInt * 1.1;
@@ -1555,11 +1683,12 @@ export function buildOpenWorldEnvironment(
   ): number => {
     skyDome.position.set(px, 0, pz);
 
-    // Sync Metro City traffic light lamps with AI traffic cycle
-    const signalRed = Math.floor(elapsedSec / 9) % 2 === 1;
-    if (metroRedLightMesh && metroGreenLightMesh) {
-      metroRedLightMesh.visible = signalRed;
-      metroGreenLightMesh.visible = !signalRed;
+    // Sync Metro City 3-phase traffic light lamps (Green 8s -> Amber 2s -> Red 8s)
+    const cycleSec = elapsedSec % 18;
+    if (metroRedLightMesh && metroAmberLightMesh && metroGreenLightMesh) {
+      metroGreenLightMesh.visible = cycleSec < 8;
+      metroAmberLightMesh.visible = cycleSec >= 8 && cycleSec < 10;
+      metroRedLightMesh.visible = cycleSec >= 10;
     }
 
     // Zone Streaming every 0.25s

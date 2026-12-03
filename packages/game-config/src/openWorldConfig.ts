@@ -546,3 +546,114 @@ export const OPEN_WORLD_LOCATIONS: OpenWorldLocation[] = [
     accentColor: '#F43F5E',
   },
 ];
+
+export const METRO_TAXI_STANDS: Array<{
+  standId: string;
+  name: string;
+  district: string;
+  x: number;
+  z: number;
+  curbX: number;
+  curbZ: number;
+  heading: number;
+  roadSegmentId: string;
+  baseFare: number;
+}> = [
+  {
+    standId: 'stand_metro_downtown',
+    name: 'Metro Downtown Plaza',
+    district: 'Downtown Core',
+    x: -545,
+    z: -445,
+    curbX: -545,
+    curbZ: -437,
+    heading: Math.PI * 0.5,
+    roadSegmentId: 'metro_downtown_ew',
+    baseFare: 110,
+  },
+  {
+    standId: 'stand_metro_financial',
+    name: 'Financial Tower Stand',
+    district: 'Financial District',
+    x: -365,
+    z: -445,
+    curbX: -365,
+    curbZ: -437,
+    heading: Math.PI * 0.5,
+    roadSegmentId: 'metro_downtown_ew',
+    baseFare: 125,
+  },
+  {
+    standId: 'stand_metro_mall',
+    name: 'Grand Metro Mall',
+    district: 'Shopping District',
+    x: -445,
+    z: -350,
+    curbX: -437,
+    curbZ: -350,
+    heading: 0,
+    roadSegmentId: 'metro_downtown_ns',
+    baseFare: 115,
+  },
+  {
+    standId: 'stand_metro_hospital',
+    name: 'Metro General Hospital',
+    district: 'Medical Quarter',
+    x: -614,
+    z: -535,
+    curbX: -606,
+    curbZ: -535,
+    heading: 0,
+    roadSegmentId: 'metro_ring_west',
+    baseFare: 135,
+  },
+  {
+    standId: 'stand_metro_university',
+    name: 'Metro University Gate',
+    district: 'Campus District',
+    x: -286,
+    z: -535,
+    curbX: -294,
+    curbZ: -535,
+    heading: Math.PI,
+    roadSegmentId: 'metro_ring_east',
+    baseFare: 130,
+  },
+  {
+    standId: 'stand_metro_airport',
+    name: 'Metro Airport Terminal',
+    district: 'Aviation Hub',
+    x: -525,
+    z: -614,
+    curbX: -525,
+    curbZ: -606,
+    heading: Math.PI * 0.5,
+    roadSegmentId: 'metro_ring_north',
+    baseFare: 165,
+  },
+  {
+    standId: 'stand_metro_residential',
+    name: 'Residential Heights',
+    district: 'Uptown Homes',
+    x: -375,
+    z: -286,
+    curbX: -375,
+    curbZ: -294,
+    heading: Math.PI * 1.5,
+    roadSegmentId: 'metro_ring_south',
+    baseFare: 120,
+  },
+  {
+    standId: 'stand_metro_stadium',
+    name: 'Metro National Stadium',
+    district: 'Sports Complex',
+    x: -456,
+    z: -535,
+    curbX: -464,
+    curbZ: -535,
+    heading: Math.PI,
+    roadSegmentId: 'metro_downtown_ns',
+    baseFare: 140,
+  },
+];
+

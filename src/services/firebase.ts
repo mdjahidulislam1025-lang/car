@@ -308,6 +308,12 @@ export async function saveVehicleInFirestore(
 ): Promise<void> {
   const path = `users/${uid}/vehicles/${vehicle.vehicleId}`;
   const ref = doc(db, 'users', uid, 'vehicles', vehicle.vehicleId);
+  const sanitizedPaint: VehiclePaintConfig = {
+    ...vehicle.paint,
+    ...(vehicle.paint.weatherWear !== undefined
+      ? { weatherWear: Math.max(0, Math.min(100, Math.round(vehicle.paint.weatherWear))) }
+      : {}),
+  };
   try {
     if (isNewPurchase) {
       await setDoc(ref, {
@@ -315,14 +321,14 @@ export async function saveVehicleInFirestore(
         owned: true,
         selected: vehicle.selected,
         upgrades: vehicle.upgrades,
-        paint: vehicle.paint,
+        paint: sanitizedPaint,
         acquiredAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
         selected: vehicle.selected,
         upgrades: vehicle.upgrades,
-        paint: vehicle.paint,
+        paint: sanitizedPaint,
       });
     }
   } catch (err) {

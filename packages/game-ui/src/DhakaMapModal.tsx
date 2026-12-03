@@ -116,9 +116,9 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
         {/* Clean 3-Zone Header */}
         <div className="flex items-center justify-between gap-4 border-b border-white/10 px-6 py-4">
           <div className="flex items-center gap-3">
-            <Compass className="h-5 w-5 shrink-0 text-rose-500" />
+            <Compass className="h-5 w-5 shrink-0 text-emerald-400" />
             <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white whitespace-nowrap sm:text-xl">
-              Dhaka City Map & Real View
+              Dhaka City Taxi Map &amp; Real View
             </h2>
           </div>
 
@@ -128,12 +128,12 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
               onClick={() => setViewMode('racing_map')}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                 viewMode === 'racing_map'
-                  ? 'bg-rose-600 text-white'
+                  ? 'bg-emerald-600 text-white'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
               <Compass className="h-3.5 w-3.5" />
-              <span>Racing Map</span>
+              <span>Taxi Map</span>
             </button>
             <button
               type="button"
@@ -377,88 +377,111 @@ export const DhakaMapModal: React.FC<DhakaMapModalProps> = ({
                 </div>
               </div>
 
-              {/* AI Difficulty */}
-              <div>
-                <div className="mb-2 text-xs font-semibold text-slate-300">
-                  Opponent Skill
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(['easy', 'normal', 'hard', 'expert'] as AIDifficulty[]).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDifficulty(d)}
-                      className={`rounded-lg py-2 text-xs font-semibold capitalize transition-colors whitespace-nowrap ${
-                        difficulty === d
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-black/35 text-slate-300 hover:bg-black/55'
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Sliders */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
-                    <span>AI Racers</span>
-                    <span className="font-mono-num tabular-nums font-bold text-white">
-                      {opponents}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={5}
-                    value={opponents}
-                    onChange={(e) => setOpponents(Number(e.target.value))}
-                    className="w-full accent-rose-500"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
-                    <span>Laps</span>
-                    <span className="font-mono-num tabular-nums font-bold text-white">
-                      {laps}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={5}
-                    value={laps}
-                    onChange={(e) => setLaps(Number(e.target.value))}
-                    className="w-full accent-rose-500"
-                  />
-                </div>
-              </div>
-
-              {/* Launch Race CTA */}
+              {/* Primary Dhaka Taxi Dispatch CTA */}
               <button
                 type="button"
                 onClick={() =>
                   onStartLocationRace({
-                    mode: 'quick_race',
+                    mode: 'taxi',
                     trackId: selectedZone.trackId,
-                    aiDifficulty: difficulty,
-                    opponents,
-                    laps,
+                    aiDifficulty: 'normal',
+                    opponents: 0,
+                    laps: 1,
                     dhakaZoneId: selectedZone.zoneId,
                     dhakaWeather: weather,
                   })
                 }
-                className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-3.5 font-display text-sm font-bold uppercase tracking-wider text-white shadow-lg transition-colors hover:bg-rose-500 whitespace-nowrap"
+                className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3.5 font-display text-sm font-bold uppercase tracking-wider text-slate-950 shadow-lg transition-colors hover:bg-emerald-400 whitespace-nowrap"
               >
                 <Play className="h-4 w-4 fill-current shrink-0" />
-                <span>Race in {selectedZone.name}</span>
+                <span>Start Dhaka Taxi in {selectedZone.name} · Earn ৳</span>
               </button>
 
+              {/* Optional AI Sprint Mode */}
+              <details className="rounded-xl border border-white/10 bg-black/30 p-3 text-xs">
+                <summary className="cursor-pointer font-semibold text-slate-300 hover:text-white">
+                  Optional: Circuit Sprint Setup ({opponents} AI · {laps} Laps)
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                      Opponent Skill
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(['easy', 'normal', 'hard', 'expert'] as AIDifficulty[]).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setDifficulty(d)}
+                          className={`rounded-lg py-1.5 text-xs font-semibold capitalize transition-colors whitespace-nowrap ${
+                            difficulty === d
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-black/35 text-slate-300 hover:bg-black/55'
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-xs text-slate-300">
+                        <span>AI Cars</span>
+                        <span className="font-mono-num tabular-nums font-bold text-white">
+                          {opponents}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={5}
+                        value={opponents}
+                        onChange={(e) => setOpponents(Number(e.target.value))}
+                        className="w-full accent-rose-500"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-xs text-slate-300">
+                        <span>Laps</span>
+                        <span className="font-mono-num tabular-nums font-bold text-white">
+                          {laps}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={5}
+                        value={laps}
+                        onChange={(e) => setLaps(Number(e.target.value))}
+                        className="w-full accent-rose-500"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartLocationRace({
+                        mode: 'quick_race',
+                        trackId: selectedZone.trackId,
+                        aiDifficulty: difficulty,
+                        opponents,
+                        laps,
+                        dhakaZoneId: selectedZone.zoneId,
+                        dhakaWeather: weather,
+                      })
+                    }
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-rose-200 hover:bg-rose-600 hover:text-white whitespace-nowrap"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                    <span>Launch Sprint Instead</span>
+                  </button>
+                </div>
+              </details>
+
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                <Flag className="h-3.5 w-3.5 text-slate-500" />
-                <span>Includes live Metro Rail, CNG & Dhaka Paribahan traffic</span>
+                <Flag className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Pick up Dhaka passengers, collect ৳ fares &amp; share roads with CNGs &amp; buses</span>
               </div>
             </div>
           </div>

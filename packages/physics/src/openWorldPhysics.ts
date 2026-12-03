@@ -185,9 +185,11 @@ export function stepOpenWorldVehiclePhysics(
   weather: OpenWorldWeatherMode,
   obstacles: WorldObstacleCircle[],
   dt: number,
+  options?: { fuelPct?: number },
 ): { barrierHit: boolean; hitIntensity: number; surface: OpenWorldSurfaceQuery } {
   const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
-  const throttle = clamp(input.throttle, 0, 1);
+  const hasFuel = options?.fuelPct === undefined || options.fuelPct > 0.05;
+  const throttle = hasFuel ? clamp(input.throttle, 0, 1) : 0;
   const brake = clamp(input.brake, 0, 1);
   const targetSteerInput = clamp(input.steering, -1, 1);
 
@@ -210,7 +212,7 @@ export function stepOpenWorldVehiclePhysics(
   const massFactor = 1350 / Math.max(950, specs.weightKg);
   const gripBase = (5.4 + (specs.handling / 100) * 5.2) * weatherGripMult * surfaceGripMult;
 
-  const wantsNitro = input.nitro && state.nitro > 1 && throttle > 0.1;
+  const wantsNitro = hasFuel && input.nitro && state.nitro > 1 && throttle > 0.1;
   state.nitroActive = wantsNitro;
   if (wantsNitro) {
     state.nitro = Math.max(0, state.nitro - 20 * clampedDt);

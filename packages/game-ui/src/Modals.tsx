@@ -1463,11 +1463,26 @@ export const ProfileSettingsModal: React.FC<{
           ) : (
             <div className="space-y-4">
               <div>
-                <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Graphics Quality Preset
+                <div className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <span>Graphics Quality Preset</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        autoQualityScaling: !(settings.autoQualityScaling ?? true),
+                      })
+                    }
+                    className={`rounded-md border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      (settings.autoQualityScaling ?? true)
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                        : 'border-white/15 bg-black/30 text-slate-400'
+                    }`}
+                  >
+                    Auto-Optimize FPS: {(settings.autoQualityScaling ?? true) ? 'ON' : 'OFF'}
+                  </button>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['LOW', 'MEDIUM', 'HIGH'] as const).map((preset) => (
+                <div className="grid grid-cols-4 gap-2">
+                  {(['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as const).map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -1488,11 +1503,12 @@ export const ProfileSettingsModal: React.FC<{
                 <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
                   Default Camera View
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                   {(
                     [
                       ['chase', 'Chase'],
-                      ['cockpit', 'Driver View'],
+                      ['cockpit', 'Driver'],
+                      ['rear', 'Rear'],
                       ['far', 'Far'],
                       ['hood', 'Hood'],
                       ['bumper', 'Bumper'],
@@ -1584,6 +1600,134 @@ export const ProfileSettingsModal: React.FC<{
                   {settings.audioMuted ? 'MUTED' : 'ENABLED'}
                 </span>
               </button>
+
+              {/* GPS Navigation Settings */}
+              <div className="space-y-3 rounded-xl border border-cyan-500/20 bg-white/5 p-4">
+                <div className="text-xs font-bold uppercase tracking-wider text-cyan-400">
+                  GPS Navigation & Minimap
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                      Minimap Orientation
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          ['rotating', 'Rotating'],
+                          ['north_up', 'North-Up'],
+                        ] as const
+                      ).map(([modeId, label]) => (
+                        <button
+                          key={modeId}
+                          type="button"
+                          onClick={() => onUpdateSettings({ minimapMode: modeId })}
+                          className={`rounded-lg py-2 text-[11px] font-bold uppercase ${
+                            (settings.minimapMode ?? 'rotating') === modeId
+                              ? 'bg-cyan-500 text-slate-950'
+                              : 'bg-black/40 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                      Route Calculation
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          ['fastest', 'Fastest'],
+                          ['shortest', 'Shortest'],
+                        ] as const
+                      ).map(([pref, label]) => (
+                        <button
+                          key={pref}
+                          type="button"
+                          onClick={() => onUpdateSettings({ routePreference: pref })}
+                          className={`rounded-lg py-2 text-[11px] font-bold uppercase ${
+                            (settings.routePreference ?? 'fastest') === pref
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-black/40 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                    Minimap Size
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['small', 'medium', 'large'] as const).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => onUpdateSettings({ minimapSize: sz })}
+                        className={`rounded-lg py-2 text-[11px] font-bold uppercase ${
+                          (settings.minimapSize ?? 'medium') === sz
+                            ? 'bg-cyan-500 text-slate-950'
+                            : 'bg-black/40 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2.5 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        voiceGuidanceEnabled: !(settings.voiceGuidanceEnabled ?? true),
+                      })
+                    }
+                    className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-black/30 px-3.5 py-2.5 text-xs font-semibold text-white"
+                  >
+                    <span>Voice Turn Guidance</span>
+                    <span
+                      className={
+                        (settings.voiceGuidanceEnabled ?? true)
+                          ? 'text-emerald-400'
+                          : 'text-slate-400'
+                      }
+                    >
+                      {(settings.voiceGuidanceEnabled ?? true) ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <div>
+                    <div className="mb-1.5 flex justify-between text-[11px] font-semibold text-slate-300">
+                      <span>Voice & Chime Volume</span>
+                      <span className="font-mono-num text-cyan-400">
+                        {Math.round((settings.voiceGuidanceVolume ?? 0.8) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={settings.voiceGuidanceVolume ?? 0.8}
+                      onChange={(e) =>
+                        onUpdateSettings({ voiceGuidanceVolume: Number(e.target.value) })
+                      }
+                      className="w-full accent-cyan-500"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>

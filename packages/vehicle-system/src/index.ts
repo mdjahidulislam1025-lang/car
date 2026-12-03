@@ -2,10 +2,21 @@ import * as THREE from 'three';
 import type {
   RimStyle,
   SpoilerStyle,
+  TireStyle,
   VehicleBodyStyle,
   VehiclePaintConfig,
   VinylStyle,
 } from '@street-racing/shared-types';
+import { buildVehicleRearDesign } from './rearDesign';
+
+export interface VehicleLightingInput {
+  headlightsOn: boolean;
+  braking: boolean;
+  reversing: boolean;
+  leftSignalOn: boolean;
+  rightSignalOn: boolean;
+  nightOrRain?: boolean;
+}
 
 export interface ProceduralVehicleRig {
   root: THREE.Group;
@@ -14,12 +25,19 @@ export interface ProceduralVehicleRig {
   wheelMeshes: THREE.Group[];
   headLightMaterial: THREE.MeshStandardMaterial;
   tailLightMaterial: THREE.MeshStandardMaterial;
+  brakeLightMaterial: THREE.MeshStandardMaterial;
+  reverseLightMaterial: THREE.MeshStandardMaterial;
+  leftSignalMaterial: THREE.MeshStandardMaterial;
+  rightSignalMaterial: THREE.MeshStandardMaterial;
+  plateLightMaterial?: THREE.MeshStandardMaterial;
   nitroFlames: THREE.Mesh[];
   underGlowMesh: THREE.Mesh | null;
   bodyMaterial: THREE.MeshPhysicalMaterial;
   caliperMaterial: THREE.MeshStandardMaterial;
   rimMaterial: THREE.MeshStandardMaterial;
   spoilerGroup: THREE.Group;
+  taxiSignMaterial?: THREE.MeshStandardMaterial;
+  setLightingState: (state: VehicleLightingInput) => void;
   dispose: () => void;
 }
 
@@ -29,10 +47,14 @@ let cachedTireTreadTex: THREE.CanvasTexture | null = null;
 let cachedHexGrilleTex: THREE.CanvasTexture | null = null;
 let cachedCarbonTex: THREE.CanvasTexture | null = null;
 let cachedSunstripTex: THREE.CanvasTexture | null = null;
+let cachedTaxiSunstripTex: THREE.CanvasTexture | null = null;
 let cachedPlateTex: THREE.CanvasTexture | null = null;
+let cachedTaxiPlateTex: THREE.CanvasTexture | null = null;
 let cachedRearPlateTex: THREE.CanvasTexture | null = null;
+let cachedTaxiRoofTex: THREE.CanvasTexture | null = null;
 const cachedHoodLiveryMap = new Map<string, THREE.CanvasTexture>();
 const cachedSideLiveryMap = new Map<string, THREE.CanvasTexture>();
+const cachedTaxiDoorMap = new Map<string, THREE.CanvasTexture>();
 
 function getNeonGlowTexture(): THREE.CanvasTexture {
   if (cachedNeonGlowTex) return cachedNeonGlowTex;
@@ -243,6 +265,123 @@ function getRearDhakaPlateTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function getTaxiSunstripTexture(): THREE.CanvasTexture {
+  if (cachedTaxiSunstripTex) return cachedTaxiSunstripTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#090d16';
+  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillStyle = '#10b981';
+  ctx.fillRect(0, 86, 512, 10);
+  ctx.font = 'bold 34px Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText('DHAKA CITY CAB  ·  JAHID CAR', 256, 46);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedTaxiSunstripTex = tex;
+  return tex;
+}
+
+function getTaxiPlateTexture(): THREE.CanvasTexture {
+  if (cachedTaxiPlateTex) return cachedTaxiPlateTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ecfdf5';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = '#047857';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 250, 58);
+  ctx.font = 'bold 18px Arial, sans-serif';
+  ctx.fillStyle = '#065f46';
+  ctx.textAlign = 'center';
+  ctx.fillText('DHAKA METRO', 128, 22);
+  ctx.font = 'bold 26px monospace';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('TA-11-2026', 128, 48);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedTaxiPlateTex = tex;
+  return tex;
+}
+
+function getTaxiRoofSignTexture(): THREE.CanvasTexture {
+  if (cachedTaxiRoofTex) return cachedTaxiRoofTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 248, 88);
+  ctx.font = '900 44px "Arial Black", sans-serif';
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TAXI', 128, 38);
+  ctx.font = 'bold 18px Arial, sans-serif';
+  ctx.fillStyle = '#047857';
+  ctx.fillText('JAHID CAR · ৳ METER', 128, 74);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedTaxiRoofTex = tex;
+  return tex;
+}
+
+function getTaxiDoorLiveryTexture(
+  baseHex: string,
+  mirrorText = false,
+): THREE.CanvasTexture {
+  const key = `${baseHex}_${mirrorText ? 'L' : 'R'}`;
+  const existing = cachedTaxiDoorMap.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 1024, 256);
+
+  // Subtle classic Dhaka Taxi checkered belt stripe along lower door edge
+  for (let col = 0; col < 32; col++) {
+    ctx.fillStyle = col % 2 === 0 ? '#111827' : '#f8fafc';
+    ctx.fillRect(col * 32, 198, 32, 20);
+    ctx.fillStyle = col % 2 === 0 ? '#f8fafc' : '#111827';
+    ctx.fillRect(col * 32, 218, 32, 20);
+  }
+
+  ctx.save();
+  if (mirrorText) {
+    ctx.translate(1024, 0);
+    ctx.scale(-1, 1);
+  }
+  const darkText =
+    baseHex.toLowerCase() === '#facc15' ||
+    baseHex.toLowerCase() === '#f8fafc';
+  ctx.fillStyle = darkText ? '#0f172a' : '#f8fafc';
+  ctx.font = '900 48px "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('JAHID CAR', 512, 92);
+
+  ctx.fillStyle = darkText ? '#047857' : '#fbbf24';
+  ctx.font = 'bold 26px Arial, sans-serif';
+  ctx.fillText('DHAKA CITY TAXI  ·  ৳ METERED CAB', 512, 138);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedTaxiDoorMap.set(key, tex);
+  return tex;
+}
+
 function getHoodLiveryTexture(
   baseHex: string,
   accentHex: string,
@@ -410,7 +549,20 @@ function getSideLiveryTexture(
 function createChassisProfileShape(style: VehicleBodyStyle): THREE.Shape {
   const s = new THREE.Shape();
   // Side silhouette in X (length: -2.28 rear to +2.34 front) and Y (height from ground)
-  if (style === 'muscle') {
+  if (style === 'sedan') {
+    // Realistic 4-door Dhaka street sedan / cab proportions (roomy cabin, normal ride height)
+    s.moveTo(-2.18, 0.28);
+    s.lineTo(2.20, 0.28);
+    s.lineTo(2.25, 0.64);
+    s.lineTo(1.98, 0.84);
+    s.lineTo(0.84, 0.94);
+    s.lineTo(0.34, 1.40);
+    s.lineTo(-0.84, 1.40);
+    s.lineTo(-1.54, 0.98);
+    s.lineTo(-2.16, 0.94);
+    s.lineTo(-2.22, 0.50);
+    s.closePath();
+  } else if (style === 'muscle') {
     s.moveTo(-2.22, 0.28);
     s.lineTo(2.22, 0.28);
     s.lineTo(2.26, 0.68);
@@ -554,21 +706,32 @@ function buildSpoilerMesh(
 
 function buildWheelAssembly(
   rimStyle: RimStyle,
+  tireStyle: TireStyle,
   tireMat: THREE.Material,
   rimMat: THREE.Material,
   caliperMat: THREE.Material,
   rotorMat: THREE.Material,
   redLipMat: THREE.Material,
+  sidewallMat: THREE.Material,
   isLeft: boolean,
 ): THREE.Group {
   const wheelGroup = new THREE.Group();
 
-  // Wide low-profile slick tire (radius 0.35, width 0.31)
+  // Wide low-profile tire (radius 0.35, width 0.31)
   const tireGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.31, 28);
   tireGeo.rotateZ(Math.PI / 2);
   const tire = new THREE.Mesh(tireGeo, tireMat);
   tire.castShadow = true;
   wheelGroup.add(tire);
+
+  // Subtle tire sidewall stripe (semi_slick yellow/crimson shoulder or whitewall_tour)
+  if (tireStyle !== 'street_sport') {
+    const stripeGeo = new THREE.TorusGeometry(0.305, 0.012, 8, 28);
+    stripeGeo.rotateY(Math.PI / 2);
+    const stripe = new THREE.Mesh(stripeGeo, sidewallMat);
+    stripe.position.x = isLeft ? 0.156 : -0.156;
+    wheelGroup.add(stripe);
+  }
 
   // Inner forged barrel
   const barrelGeo = new THREE.CylinderGeometry(0.255, 0.255, 0.315, 24);
@@ -583,14 +746,14 @@ function buildWheelAssembly(
   rotor.position.x = isLeft ? 0.04 : -0.04;
   wheelGroup.add(rotor);
 
-  // Outer crimson-red rim-lip pinstripe ring
+  // Outer rim-lip pinstripe ring
   const lipRingGeo = new THREE.TorusGeometry(0.258, 0.011, 8, 28);
   lipRingGeo.rotateY(Math.PI / 2);
   const lipRing = new THREE.Mesh(lipRingGeo, redLipMat);
   lipRing.position.x = isLeft ? 0.158 : -0.158;
   wheelGroup.add(lipRing);
 
-  // Forged Rim Spokes (Split-10 Y-spoke forged design by default)
+  // Forged Rim Spokes
   const spokeCount =
     rimStyle === 'mesh_5' ? 5 : rimStyle === 'split_10' ? 10 : rimStyle === 'turbo_fan' ? 12 : 6;
   const spokeWidth = rimStyle === 'aero_blade' ? 0.052 : 0.022;
@@ -619,8 +782,10 @@ export function createProceduralVehicle(options: {
   paint: VehiclePaintConfig;
   ghost?: boolean;
   isSoftwareGl?: boolean;
+  variant?: 'racing' | 'taxi' | 'street';
 }): ProceduralVehicleRig {
-  const { bodyStyle, paint, ghost = false, isSoftwareGl = false } = options;
+  const { bodyStyle, paint, ghost = false, isSoftwareGl = false, variant } = options;
+  const isTaxi = variant === 'taxi';
   const root = new THREE.Group();
   const chassisGroup = new THREE.Group();
   root.add(chassisGroup);
@@ -628,10 +793,15 @@ export function createProceduralVehicle(options: {
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
 
-  const bodyKit = paint.bodyKit ?? 'street';
+  const bodyKit = isTaxi ? 'stock' : (paint.bodyKit ?? 'street');
   const vinylStyle = paint.vinylStyle ?? 'cyber_slash';
   const windowTint = paint.windowTint ?? 'smoke';
-  const neonColor = paint.neonColor ?? '#06B6D4';
+  const taillightStyle = paint.taillightStyle ?? 'signature_led';
+  const exhaustStyle = paint.exhaustStyle ?? 'dual';
+  const tireStyle = paint.tireStyle ?? 'street_sport';
+  const weatherWear = paint.weatherWear ?? 10;
+  const neonColor = isTaxi ? 'none' : (paint.neonColor ?? '#06B6D4');
+  const effectiveSpoilerStyle: SpoilerStyle = isTaxi ? 'none' : paint.spoilerStyle;
 
   const isDarkBody =
     paint.bodyColor.toLowerCase() === '#0b0d12' ||
@@ -645,12 +815,35 @@ export function createProceduralVehicle(options: {
           ? '#E11D48'
           : '#06B6D4';
 
+  const finishMetalness =
+    paint.finish === 'matte'
+      ? 0.24
+      : paint.finish === 'satin'
+        ? 0.72
+        : paint.finish === 'pearl'
+          ? 0.65
+          : paint.finish === 'gloss'
+            ? 0.42
+            : 0.85;
+  const finishRoughness =
+    paint.finish === 'matte'
+      ? 0.58
+      : paint.finish === 'satin'
+        ? 0.34
+        : paint.finish === 'gloss'
+          ? 0.10
+          : 0.13;
+  const finishClearcoat =
+    paint.finish === 'matte' ? 0.08 : paint.finish === 'satin' ? 0.38 : 1.0;
+
   const bodyMaterial = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(ghost ? '#22D3EE' : paint.bodyColor),
-    metalness: paint.finish === 'matte' ? 0.25 : 0.82,
-    roughness: paint.finish === 'matte' ? 0.56 : 0.14,
-    clearcoat: paint.finish === 'matte' ? 0.1 : 1.0,
-    clearcoatRoughness: 0.06,
+    metalness: finishMetalness,
+    roughness: finishRoughness,
+    clearcoat: finishClearcoat,
+    clearcoatRoughness: paint.finish === 'satin' ? 0.24 : 0.05,
+    iridescence: paint.finish === 'pearl' && !ghost ? 0.55 : 0,
+    iridescenceIOR: 1.35,
     transparent: ghost,
     opacity: ghost ? 0.42 : 1.0,
     depthWrite: !ghost,
@@ -742,11 +935,51 @@ export function createProceduralVehicle(options: {
     roughness: 0.1,
   });
 
+  const tailColorHex =
+    taillightStyle === 'smoked'
+      ? 0x7f1d1d
+      : taillightStyle === 'clear_euro'
+        ? 0xfca5a5
+        : 0xff1e38;
   const tailLightMaterial = new THREE.MeshStandardMaterial({
-    color: 0xff1e38,
-    emissive: new THREE.Color('#FF1E38'),
+    color: tailColorHex,
+    emissive: new THREE.Color(taillightStyle === 'smoked' ? '#DC2626' : '#FF1E38'),
     emissiveIntensity: 1.4,
-    roughness: 0.22,
+    roughness: 0.18,
+  });
+
+  const brakeLightMaterial = new THREE.MeshStandardMaterial({
+    color: taillightStyle === 'clear_euro' ? 0xf87171 : 0xff2238,
+    emissive: new THREE.Color('#FF0F2B'),
+    emissiveIntensity: 0.9,
+    roughness: 0.14,
+  });
+
+  const reverseLightMaterial = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    emissive: new THREE.Color('#F8FAFC'),
+    emissiveIntensity: 0.12,
+    roughness: 0.12,
+  });
+
+  const leftSignalMaterial = new THREE.MeshStandardMaterial({
+    color: taillightStyle === 'smoked' ? 0x92400e : 0xf59e0b,
+    emissive: new THREE.Color('#F59E0B'),
+    emissiveIntensity: 0.1,
+    roughness: 0.2,
+  });
+
+  const rightSignalMaterial = new THREE.MeshStandardMaterial({
+    color: taillightStyle === 'smoked' ? 0x92400e : 0xf59e0b,
+    emissive: new THREE.Color('#F59E0B'),
+    emissiveIntensity: 0.1,
+    roughness: 0.2,
+  });
+
+  const sidewallMat = new THREE.MeshStandardMaterial({
+    color: tireStyle === 'whitewall_tour' ? 0xf1f5f9 : 0xf59e0b,
+    roughness: 0.45,
+    metalness: 0.08,
   });
 
   const exhaustMat = new THREE.MeshStandardMaterial({
@@ -768,6 +1001,11 @@ export function createProceduralVehicle(options: {
     tireMat,
     headLightMat,
     tailLightMaterial,
+    brakeLightMaterial,
+    reverseLightMaterial,
+    leftSignalMaterial,
+    rightSignalMaterial,
+    sidewallMat,
     exhaustMat,
   );
 
@@ -804,17 +1042,50 @@ export function createProceduralVehicle(options: {
     }
   }
 
-  // Deep recessed side air-intake vents behind the doors
-  const sideIntakeGeo = new THREE.BoxGeometry(0.08, 0.34, 0.72);
-  disposableGeos.push(sideIntakeGeo);
-  for (const sx of [-0.95, 0.95]) {
-    const scoop = new THREE.Mesh(sideIntakeGeo, carbonMat);
-    scoop.position.set(sx, 0.56, -0.78);
-    chassisGroup.add(scoop);
+  // Deep recessed side air-intake vents behind the doors (sports/supercars only, skip on street sedan)
+  if (bodyStyle !== 'sedan') {
+    const sideIntakeGeo = new THREE.BoxGeometry(0.08, 0.34, 0.72);
+    disposableGeos.push(sideIntakeGeo);
+    for (const sx of [-0.95, 0.95]) {
+      const scoop = new THREE.Mesh(sideIntakeGeo, carbonMat);
+      scoop.position.set(sx, 0.56, -0.78);
+      chassisGroup.add(scoop);
+    }
   }
 
-  // 3. Hood & Side Racing Livery Overlays (Respects VinylStyle: clean hides stripes)
-  if (!ghost && vinylStyle !== 'clean') {
+  // 3. Door & Hood Livery Overlays (Dhaka Taxi cab markings vs Racing vinyl)
+  if (!ghost && isTaxi) {
+    const sideLeftMat = new THREE.MeshPhysicalMaterial({
+      map: getTaxiDoorLiveryTexture(paint.bodyColor, false),
+      metalness: 0.45,
+      roughness: 0.22,
+      clearcoat: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const sideRightMat = new THREE.MeshPhysicalMaterial({
+      map: getTaxiDoorLiveryTexture(paint.bodyColor, true),
+      metalness: 0.45,
+      roughness: 0.22,
+      clearcoat: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    disposableMats.push(sideLeftMat, sideRightMat);
+    const sideDecalGeo = new THREE.PlaneGeometry(2.34, 0.48);
+    disposableGeos.push(sideDecalGeo);
+
+    const leftDoor = new THREE.Mesh(sideDecalGeo, sideLeftMat);
+    leftDoor.position.set(0.99, 0.60, -0.06);
+    leftDoor.rotation.y = Math.PI / 2;
+
+    const rightDoor = new THREE.Mesh(sideDecalGeo, sideRightMat);
+    rightDoor.position.set(-0.99, 0.60, -0.06);
+    rightDoor.rotation.y = -Math.PI / 2;
+    chassisGroup.add(leftDoor, rightDoor);
+  } else if (!ghost && vinylStyle !== 'clean') {
     const hoodMat = new THREE.MeshPhysicalMaterial({
       map: getHoodLiveryTexture(paint.bodyColor, liveryAccentHex, vinylStyle),
       metalness: 0.72,
@@ -897,15 +1168,48 @@ export function createProceduralVehicle(options: {
     chassisGroup.add(steeringWheel);
   }
 
-  const cabinGeo = new THREE.BoxGeometry(1.42, 0.34, 1.76);
+  const cabinHeight = bodyStyle === 'sedan' ? 0.44 : 0.34;
+  const cabinGeo = new THREE.BoxGeometry(1.42, cabinHeight, 1.76);
   disposableGeos.push(cabinGeo);
   const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
-  cabinMesh.position.set(0, bodyStyle === 'muscle' ? 1.16 : 1.06, -0.22);
+  cabinMesh.position.set(
+    0,
+    bodyStyle === 'sedan' ? 1.18 : bodyStyle === 'muscle' ? 1.16 : 1.06,
+    -0.22,
+  );
   chassisGroup.add(cabinMesh);
+
+  let taxiSignMaterial: THREE.MeshStandardMaterial | undefined;
+  if (!ghost && isTaxi) {
+    const roofBaseMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.45,
+      metalness: 0.5,
+    });
+    taxiSignMaterial = new THREE.MeshStandardMaterial({
+      map: getTaxiRoofSignTexture(),
+      emissiveMap: getTaxiRoofSignTexture(),
+      emissive: new THREE.Color('#10B981'),
+      emissiveIntensity: 1.45,
+      roughness: 0.25,
+    });
+    disposableMats.push(roofBaseMat, taxiSignMaterial);
+
+    const roofBaseGeo = new THREE.BoxGeometry(0.68, 0.05, 0.26);
+    const taxiDomeGeo = new THREE.BoxGeometry(0.62, 0.19, 0.22);
+    disposableGeos.push(roofBaseGeo, taxiDomeGeo);
+
+    const roofY = bodyStyle === 'sedan' ? 1.43 : 1.24;
+    const roofBase = new THREE.Mesh(roofBaseGeo, roofBaseMat);
+    roofBase.position.set(0, roofY, -0.18);
+    const taxiDome = new THREE.Mesh(taxiDomeGeo, taxiSignMaterial);
+    taxiDome.position.set(0, roofY + 0.11, -0.18);
+    chassisGroup.add(roofBase, taxiDome);
+  }
 
   if (!ghost) {
     const sunstripMat = new THREE.MeshStandardMaterial({
-      map: getWindshieldSunstripTexture(),
+      map: isTaxi ? getTaxiSunstripTexture() : getWindshieldSunstripTexture(),
       roughness: 0.18,
       metalness: 0.2,
       polygonOffset: true,
@@ -915,7 +1219,7 @@ export function createProceduralVehicle(options: {
     const sunGeo = new THREE.PlaneGeometry(1.34, 0.18);
     disposableGeos.push(sunGeo);
     const sunstrip = new THREE.Mesh(sunGeo, sunstripMat);
-    sunstrip.position.set(0, 1.18, 0.54);
+    sunstrip.position.set(0, bodyStyle === 'sedan' ? 1.32 : 1.18, 0.54);
     sunstrip.rotation.x = -0.78;
     chassisGroup.add(sunstrip);
   }
@@ -984,9 +1288,9 @@ export function createProceduralVehicle(options: {
     }
     chassisGroup.add(crownGroup);
 
-    // Front "RACING" License Plate
+    // Front License Plate (Dhaka Metro plate in Taxi mode)
     const plateMat = new THREE.MeshStandardMaterial({
-      map: getFrontPlateTexture(),
+      map: isTaxi ? getTaxiPlateTexture() : getFrontPlateTexture(),
       roughness: 0.25,
       metalness: 0.3,
     });
@@ -994,27 +1298,31 @@ export function createProceduralVehicle(options: {
     const plateGeo = new THREE.BoxGeometry(0.46, 0.11, 0.025);
     disposableGeos.push(plateGeo);
     const plate = new THREE.Mesh(plateGeo, plateMat);
-    plate.position.set(0, 0.29, 2.47);
+    plate.position.set(0, 0.31, 2.47);
     chassisGroup.add(plate);
   }
 
-  // 7. Side Skirts with Racing-Red Accent Trim & Crimson Aero Mirrors
+  // 7. Side Skirts & Mirrors
   const skirtGeo = new THREE.BoxGeometry(0.16, 0.09, 2.28);
   const skirtTrimGeo = new THREE.BoxGeometry(0.17, 0.025, 2.28);
   disposableGeos.push(skirtGeo, skirtTrimGeo);
   for (const sx of [-0.99, 0.99]) {
     const skirt = new THREE.Mesh(skirtGeo, carbonMat);
     skirt.position.set(sx, 0.23, 0.02);
-    const trim = new THREE.Mesh(skirtTrimGeo, accentRedMat);
-    trim.position.set(sx, 0.19, 0.02);
-    chassisGroup.add(skirt, trim);
+    chassisGroup.add(skirt);
+    if (!isTaxi) {
+      const trim = new THREE.Mesh(skirtTrimGeo, accentRedMat);
+      trim.position.set(sx, 0.19, 0.02);
+      chassisGroup.add(trim);
+    }
   }
 
   const mirrorGeo = new THREE.BoxGeometry(0.18, 0.075, 0.13);
   disposableGeos.push(mirrorGeo);
-  const leftMirror = new THREE.Mesh(mirrorGeo, accentRedMat);
+  const mirrorMat = isTaxi ? bodyMaterial : accentRedMat;
+  const leftMirror = new THREE.Mesh(mirrorGeo, mirrorMat);
   leftMirror.position.set(1.02, 0.92, 0.58);
-  const rightMirror = new THREE.Mesh(mirrorGeo, accentRedMat);
+  const rightMirror = new THREE.Mesh(mirrorGeo, mirrorMat);
   rightMirror.position.set(-1.02, 0.92, 0.58);
   chassisGroup.add(leftMirror, rightMirror);
 
@@ -1043,63 +1351,36 @@ export function createProceduralVehicle(options: {
 
   chassisGroup.add(hlLeftMain, hlLeftSub, hlRightMain, hlRightSub);
 
-  const tailGeo = new THREE.BoxGeometry(0.68, 0.085, 0.10);
-  const tailSubGeo = new THREE.BoxGeometry(0.56, 0.045, 0.10);
-  const rearBadgeGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.04, 14);
-  rearBadgeGeo.rotateX(Math.PI / 2);
-  disposableGeos.push(tailGeo, tailSubGeo, rearBadgeGeo);
+  // 8b & 9. Class-Specific Modern Rear Design (Taillights, Brake/Reverse/Signals, Sloped Glass, Plate, Diffuser, Exhausts)
+  const rearPlateTexture = isTaxi ? getTaxiPlateTexture() : getRearDhakaPlateTexture();
+  const { plateLightMaterial } = buildVehicleRearDesign({
+    chassisGroup,
+    bodyStyle,
+    bodyKit,
+    taillightStyle,
+    exhaustStyle,
+    weatherWear,
+    isTaxi,
+    ghost,
+    bodyMaterial,
+    carbonMat,
+    grilleMat,
+    goldEmblemMat,
+    glassMat,
+    exhaustMat,
+    accentMat: accentRedMat,
+    tailLightMaterial,
+    brakeLightMaterial,
+    reverseLightMaterial,
+    leftSignalMaterial,
+    rightSignalMaterial,
+    rearPlateTexture,
+    disposableGeos,
+    disposableMats,
+  });
 
-  for (const tx of [-0.62, 0.62]) {
-    const tMain = new THREE.Mesh(tailGeo, tailLightMaterial);
-    tMain.position.set(tx, 0.76, -2.33);
-    const tSub = new THREE.Mesh(tailSubGeo, tailLightMaterial);
-    tSub.position.set(tx, 0.69, -2.32);
-    chassisGroup.add(tMain, tSub);
-  }
-  const rearBadge = new THREE.Mesh(rearBadgeGeo, goldEmblemMat);
-  rearBadge.position.set(0, 0.75, -2.34);
-  chassisGroup.add(rearBadge);
-
-  if (!ghost) {
-    const rearPlateMat = new THREE.MeshStandardMaterial({
-      map: getRearDhakaPlateTexture(),
-      roughness: 0.25,
-      metalness: 0.12,
-    });
-    disposableMats.push(rearPlateMat);
-    const rearPlateGeo = new THREE.BoxGeometry(0.52, 0.13, 0.03);
-    disposableGeos.push(rearPlateGeo);
-    const rearPlate = new THREE.Mesh(rearPlateGeo, rearPlateMat);
-    rearPlate.position.set(0, 0.50, -2.35);
-    chassisGroup.add(rearPlate);
-  }
-
-  // 9. Rear Diffuser + Quad Titanium Exhausts (or EV Aero Lightbar on Electric)
-  const diffuserGeo = new THREE.BoxGeometry(1.88, 0.18, bodyKit === 'gt_aero' ? 0.42 : 0.30);
-  disposableGeos.push(diffuserGeo);
-  const diffuser = new THREE.Mesh(diffuserGeo, carbonMat);
-  diffuser.position.set(0, 0.27, -2.22);
-  chassisGroup.add(diffuser);
-
-  if (bodyStyle !== 'electric') {
-    const exhaustGeo = new THREE.CylinderGeometry(0.058, 0.058, 0.20, 14);
-    exhaustGeo.rotateX(Math.PI / 2);
-    disposableGeos.push(exhaustGeo);
-    for (const ex of [-0.56, -0.40, 0.40, 0.56]) {
-      const pipe = new THREE.Mesh(exhaustGeo, exhaustMat);
-      pipe.position.set(ex, 0.28, -2.32);
-      chassisGroup.add(pipe);
-    }
-  } else {
-    const evBarGeo = new THREE.BoxGeometry(1.32, 0.04, 0.06);
-    disposableGeos.push(evBarGeo);
-    const evBar = new THREE.Mesh(evBarGeo, headLightMat);
-    evBar.position.set(0, 0.34, -2.35);
-    chassisGroup.add(evBar);
-  }
-
-  // 10. Customizable Rear Wing (Red endplates + carbon blade)
-  const spoilerGroup = buildSpoilerMesh(paint.spoilerStyle, carbonMat, accentRedMat);
+  // 10. Rear Wing (hidden on Dhaka Taxi variant for clean street car appearance)
+  const spoilerGroup = buildSpoilerMesh(effectiveSpoilerStyle, carbonMat, accentRedMat);
   chassisGroup.add(spoilerGroup);
 
   // 11. Nitro Exhaust Flame Cones
@@ -1135,19 +1416,45 @@ export function createProceduralVehicle(options: {
   const frontWheelPivots: THREE.Group[] = [];
   const wheelMeshes: THREE.Group[] = [];
   const caliperGeo = new THREE.BoxGeometry(0.08, 0.17, 0.10);
-  disposableGeos.push(caliperGeo);
+  const wheelArchGeo = new THREE.CylinderGeometry(0.41, 0.41, 0.34, 16, 1, false, 0, Math.PI);
+  wheelArchGeo.rotateZ(Math.PI / 2);
+  const strutGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.28, 8);
+  const springCoilGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.16, 10);
+  const wishboneGeo = new THREE.BoxGeometry(0.28, 0.032, 0.08);
+  const linerMat = new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.92, side: THREE.DoubleSide });
+  disposableMats.push(linerMat);
+  disposableGeos.push(caliperGeo, wheelArchGeo, strutGeo, springCoilGeo, wishboneGeo);
 
   for (const wc of wheelCoords) {
+    // Inner dark wheel-well liner + visible suspension coilover damper & wishbone arm
+    const archLiner = new THREE.Mesh(wheelArchGeo, linerMat);
+    archLiner.position.set(wc.x * 0.88, wc.y + 0.05, wc.z);
+    chassisGroup.add(archLiner);
+
+    if (!ghost) {
+      const strut = new THREE.Mesh(strutGeo, rotorMat);
+      strut.position.set(wc.x * 0.76, wc.y + 0.14, wc.z);
+      strut.rotation.z = wc.left ? 0.14 : -0.14;
+      const spring = new THREE.Mesh(springCoilGeo, accentRedMat);
+      spring.position.set(wc.x * 0.76, wc.y + 0.13, wc.z);
+      spring.rotation.z = wc.left ? 0.14 : -0.14;
+      const wishbone = new THREE.Mesh(wishboneGeo, carbonMat);
+      wishbone.position.set(wc.x * 0.68, wc.y - 0.03, wc.z);
+      chassisGroup.add(strut, spring, wishbone);
+    }
+
     const pivot = new THREE.Group();
     pivot.position.set(wc.x, wc.y, wc.z);
 
     const wheel = buildWheelAssembly(
       paint.rimStyle,
+      tireStyle,
       tireMat,
       rimMaterial,
       caliperMaterial,
       rotorMat,
       accentRedMat,
+      sidewallMat,
       wc.left,
     );
     pivot.add(wheel);
@@ -1198,6 +1505,30 @@ export function createProceduralVehicle(options: {
     }
   }
 
+  const setLightingState = ({
+    headlightsOn,
+    braking,
+    reversing,
+    leftSignalOn,
+    rightSignalOn,
+    nightOrRain = false,
+  }: VehicleLightingInput) => {
+    const nightBoost = nightOrRain ? 1.35 : 1.0;
+    headLightMat.emissiveIntensity = headlightsOn ? 4.4 * nightBoost : 0.35;
+    tailLightMaterial.emissiveIntensity = (headlightsOn || nightOrRain ? 1.85 : 1.25) * nightBoost;
+    brakeLightMaterial.emissiveIntensity = braking
+      ? 5.2 * nightBoost
+      : headlightsOn || nightOrRain
+        ? 0.95
+        : 0.35;
+    reverseLightMaterial.emissiveIntensity = reversing ? 3.8 * nightBoost : 0.08;
+    leftSignalMaterial.emissiveIntensity = leftSignalOn ? 4.5 * nightBoost : 0.08;
+    rightSignalMaterial.emissiveIntensity = rightSignalOn ? 4.5 * nightBoost : 0.08;
+    if (plateLightMaterial) {
+      plateLightMaterial.emissiveIntensity = headlightsOn || nightOrRain ? 1.5 : 0.4;
+    }
+  };
+
   return {
     root,
     chassisGroup,
@@ -1205,12 +1536,19 @@ export function createProceduralVehicle(options: {
     wheelMeshes,
     headLightMaterial: headLightMat,
     tailLightMaterial,
+    brakeLightMaterial,
+    reverseLightMaterial,
+    leftSignalMaterial,
+    rightSignalMaterial,
+    plateLightMaterial,
     nitroFlames,
     underGlowMesh,
     bodyMaterial,
     caliperMaterial,
     rimMaterial,
     spoilerGroup,
+    taxiSignMaterial,
+    setLightingState,
     dispose: () => {
       disposableGeos.forEach((g) => g.dispose());
       disposableMats.forEach((m) => m.dispose());

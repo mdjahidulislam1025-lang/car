@@ -1,40 +1,49 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import {
   Camera,
   CloudLightning,
   CloudSun,
+  DoorOpen,
+  Fuel,
   Gauge,
   Lightbulb,
   Map as MapIcon,
   Navigation,
   Pause,
+  Phone,
   Play,
   RotateCcw,
   Siren,
   Wrench,
 } from 'lucide-react';
-import {
-  DHAKA_ZONES,
-  OPEN_WORLD_LOCATIONS,
-  OPEN_WORLD_ROAD_SEGMENTS,
-  TRACK_CATALOG,
-} from '@street-racing/game-config';
+import { DHAKA_ZONES } from '@street-racing/game-config';
 import type {
   CameraViewMode,
   ControlScheme,
   DhakaZoneId,
+  MinimapOrientationMode,
+  MinimapSize,
   RaceTelemetrySnapshot,
 } from '@street-racing/shared-types';
 import { CockpitOverlay } from './CockpitOverlay';
+import { Minimap } from './Minimap';
+import { TurnInstructionPanel } from './TurnInstructionPanel';
 
 interface RacingHudProps {
   telemetry: RaceTelemetrySnapshot;
   trackId: string;
   dhakaZoneId?: DhakaZoneId;
+  walletCoins?: number;
+  phoneOpen?: boolean;
   cameraMode: CameraViewMode;
   showTouchControls: boolean;
   tiltSteering?: boolean;
   controlScheme: ControlScheme;
+  minimapMode?: MinimapOrientationMode;
+  minimapSize?: MinimapSize;
+  onToggleMinimapMode?: () => void;
+  onConfirmPickup?: () => void;
+  onConfirmDropoff?: () => void;
   onPause: () => void;
   onCycleCamera: () => void;
   onSetCameraMode?: (mode: CameraViewMode) => void;
@@ -49,6 +58,15 @@ interface RacingHudProps {
   onTogglePolice?: () => void;
   onRepairAtStation?: () => void;
   onLaunchActivityRace?: (trackId: string) => void;
+  onOpenGarage?: () => void;
+  onTogglePhone?: () => void;
+  onToggleEnterExitVehicle?: () => void;
+  onInteractWorld?: () => void;
+  onCharacterTouchInput?: (patch: {
+    moveX?: number;
+    moveY?: number;
+    sprint?: boolean;
+  }) => void;
   onTouchInput: (patch: {
     throttle?: number;
     brake?: number;
@@ -71,10 +89,17 @@ export const RacingHud: React.FC<RacingHudProps> = ({
   telemetry,
   trackId,
   dhakaZoneId,
+  walletCoins,
+  phoneOpen = false,
   cameraMode,
   showTouchControls,
   tiltSteering = false,
   controlScheme,
+  minimapMode = 'rotating',
+  minimapSize = 'medium',
+  onToggleMinimapMode,
+  onConfirmPickup,
+  onConfirmDropoff,
   onPause,
   onCycleCamera,
   onSetCameraMode,
@@ -89,116 +114,21 @@ export const RacingHud: React.FC<RacingHudProps> = ({
   onTogglePolice,
   onRepairAtStation,
   onLaunchActivityRace,
+  onOpenGarage,
+  onTogglePhone,
+  onToggleEnterExitVehicle,
+  onInteractWorld,
+  onCharacterTouchInput,
   onTouchInput,
 }) => {
-  const isCockpit = cameraMode === 'cockpit';
   const ow = telemetry.openWorld;
+  const life = ow?.life;
+  const isOnFoot = life?.controlMode === 'on_foot';
+  const isCockpit = cameraMode === 'cockpit' && !isOnFoot;
+  const taxi = telemetry.taxi;
   const activeZone = dhakaZoneId
     ? DHAKA_ZONES.find((z) => z.zoneId === dhakaZoneId)
     : undefined;
-  const minimapRef = useRef<HTMLCanvasElement | null>(null);
-
-  // Draw live track minimap or Open World 4-city local radar
-  useEffect(() => {
-    const canvas = minimapRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    if (ow) {
-      const px = telemetry.playerX ?? 0;
-      const pz = telemetry.playerZ ?? 0;
-      const range = 290;
-      const scale = Math.min(w, h) / (range * 2);
-      const mapX = (x: number) => w * 0.5 + (x - px) * scale;
-      const mapY = (z: number) => h * 0.5 + (z - pz) * scale;
-
-      for (const seg of OPEN_WORLD_ROAD_SEGMENTS) {
-        ctx.beginPath();
-        seg.points.forEach((p, idx) => {
-          if (idx === 0) ctx.moveTo(mapX(p.x), mapY(p.z));
-          else ctx.lineTo(mapX(p.x), mapY(p.z));
-        });
-        ctx.strokeStyle = seg.kind === 'bridge' ? '#22d3ee' : seg.kind === 'tunnel' ? '#f97316' : '#64748b';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-      }
-
-      for (const loc of OPEN_WORLD_LOCATIONS) {
-        const lx = mapX(loc.x);
-        const ly = mapY(loc.z);
-        if (lx < -8 || lx > w + 8 || ly < -8 || ly > h + 8) continue;
-        const isWp = loc.id === ow.activeWaypointId;
-        ctx.beginPath();
-        ctx.arc(lx, ly, isWp ? 4.5 : 2.8, 0, Math.PI * 2);
-        ctx.fillStyle = isWp ? '#f97316' : loc.accentColor;
-        ctx.fill();
-      }
-
-      ctx.save();
-      ctx.translate(w * 0.5, h * 0.5);
-      ctx.rotate(-(telemetry.playerHeading ?? 0) + Math.PI);
-      ctx.beginPath();
-      ctx.moveTo(0, -6);
-      ctx.lineTo(4.5, 5);
-      ctx.lineTo(-4.5, 5);
-      ctx.closePath();
-      ctx.fillStyle = '#06b6d4';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-
-    const track = TRACK_CATALOG.find((t) => t.trackId === trackId) ?? TRACK_CATALOG[0];
-    const pts = track.waypoints;
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const p of pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.z < minZ) minZ = p.z;
-      if (p.z > maxZ) maxZ = p.z;
-    }
-
-    const pad = 16;
-    const scale = Math.min(
-      (w - pad * 2) / Math.max(1, maxX - minX),
-      (h - pad * 2) / Math.max(1, maxZ - minZ),
-    );
-    const mapX = (x: number) => pad + (x - minX) * scale;
-    const mapY = (z: number) => pad + (z - minZ) * scale;
-
-    ctx.beginPath();
-    pts.forEach((p, idx) => {
-      if (idx === 0) ctx.moveTo(mapX(p.x), mapY(p.z));
-      else ctx.lineTo(mapX(p.x), mapY(p.z));
-    });
-    ctx.closePath();
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    for (const dot of telemetry.racerDots) {
-      ctx.beginPath();
-      ctx.arc(mapX(dot.x), mapY(dot.z), dot.isPlayer ? 5.5 : 3.8, 0, Math.PI * 2);
-      ctx.fillStyle = dot.isPlayer ? '#06b6d4' : '#f97316';
-      ctx.fill();
-      if (dot.isPlayer) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    }
-  }, [ow, telemetry.playerHeading, telemetry.playerX, telemetry.playerZ, telemetry.racerDots, trackId]);
 
   const rpmRatio = Math.min(1, telemetry.rpm / 8500);
   const speedRatio = Math.min(1, telemetry.speedKmh / 360);
@@ -264,55 +194,109 @@ export const RacingHud: React.FC<RacingHudProps> = ({
         {/* TOP BAR */}
         <div className="flex items-start justify-between gap-2 sm:gap-3">
           {ow ? (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="rounded-lg border border-cyan-500/30 bg-[#070a12]/90 px-3.5 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded-lg border border-cyan-500/30 bg-[#070a12]/90 px-3 py-1.5 sm:px-3.5 sm:py-2">
                 <div className="flex items-center justify-between gap-3 text-[10px] font-semibold uppercase tracking-widest text-cyan-400">
-                  <span>{telemetry.mode === 'police_chase' ? 'Police Pursuit' : 'Open World'}</span>
-                  <span className="text-slate-400">{ow.loadedZoneCount}/8 Zones · {telemetry.fps} FPS</span>
+                  <span>{isOnFoot ? 'On Foot' : telemetry.mode === 'police_chase' ? 'Pursuit' : 'Driving'}</span>
+                  <span className="text-slate-400">{ow.loadedZoneCount}/8 Zones</span>
                 </div>
-                <div className="font-display text-lg font-bold leading-tight text-white sm:text-xl">
+                <div className="font-display text-base font-bold leading-tight text-white sm:text-lg">
                   {ow.currentCityName}
                 </div>
               </div>
 
-              <div className="rounded-lg border border-cyan-400/30 bg-[#070a12]/90 px-3.5 py-2">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest text-cyan-400">
+              <div className="rounded-lg border border-amber-400/35 bg-[#070a12]/90 px-3 py-1.5 sm:px-3.5 sm:py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-amber-300">
+                  Wallet · Fuel
+                </div>
+                <div className="flex items-center gap-2.5 font-mono-num tabular-nums text-xs font-bold sm:text-sm">
+                  <span className="text-amber-400">৳ {(walletCoins ?? 0).toLocaleString()}</span>
+                  {life && (
+                    <span className={life.fuelPct < 20 ? 'text-orange-400' : 'text-emerald-400'}>
+                      FUEL {life.fuelPct}%
+                    </span>
+                  )}
+                </div>
+                <div className="hidden font-mono-num text-[10px] text-slate-400 sm:block">
+                  HP {healthPct}% · {telemetry.fps} FPS
+                </div>
+              </div>
+            </div>
+          ) : taxi ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className={`rounded-lg border bg-[#070a12]/92 px-3.5 py-2 ${
+                  taxi.phase === 'on_trip'
+                    ? 'border-amber-400/55'
+                    : taxi.phase === 'trip_complete'
+                      ? 'border-cyan-400/55'
+                      : 'border-emerald-400/55'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest">
                   <Navigation
-                    className="h-3 w-3 shrink-0"
+                    className={`h-3 w-3 shrink-0 ${
+                      taxi.phase === 'on_trip' ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
                     style={{
-                      transform: `rotate(${Math.round((ow.waypointHeadingDeltaRad * 180) / Math.PI)}deg)`,
+                      transform: `rotate(${Math.round((taxi.headingDeltaRad * 180) / Math.PI)}deg)`,
                     }}
                   />
-                  <span>GPS Waypoint</span>
+                  <span
+                    className={
+                      taxi.phase === 'on_trip'
+                        ? 'text-amber-300'
+                        : taxi.phase === 'trip_complete'
+                          ? 'text-cyan-300'
+                          : 'text-emerald-300'
+                    }
+                  >
+                    {taxi.phase === 'on_trip'
+                      ? 'Passenger Onboard · Dropoff'
+                      : taxi.phase === 'trip_complete'
+                        ? 'Trip Completed'
+                        : 'Pick Up Passenger'}
+                  </span>
+                  <span className="font-mono-num tabular-nums text-slate-300">
+                    {taxi.distanceMeters} m
+                  </span>
                 </div>
-                <div className="text-sm font-bold text-white">
-                  {ow.activeWaypointLabel ?? 'Free Roam'}
+                <div className="mt-0.5 font-display text-sm font-bold leading-tight text-white sm:text-base">
+                  {taxi.phase === 'on_trip' ? taxi.dropoffStopName : taxi.pickupStopName}
                 </div>
-                {ow.activeWaypointLabel && (
-                  <div className="font-mono-num text-[11px] text-cyan-300">
-                    {ow.waypointDistanceMeters >= 1000
-                      ? `${(ow.waypointDistanceMeters / 1000).toFixed(2)} km`
-                      : `${ow.waypointDistanceMeters} m`}
-                  </div>
-                )}
+                <div className="text-[11px] text-slate-300">
+                  {taxi.phase === 'on_trip' ? taxi.dropoffBengaliName : taxi.pickupBengaliName}
+                  {taxi.phase === 'to_pickup' && (
+                    <span className="ml-2 text-emerald-300">
+                      → {taxi.dropoffStopName}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <div className="hidden rounded-lg border border-white/15 bg-[#070a12]/90 px-3.5 py-2 sm:block">
-                <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
-                  Chassis · Drift
+              <div className="rounded-lg border border-amber-400/35 bg-[#070a12]/92 px-3.5 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-amber-300">
+                  Fare Meter
                 </div>
-                <div className="font-mono-num text-sm font-bold text-white">
-                  <span className={healthPct < 45 ? 'text-orange-400' : 'text-emerald-400'}>
-                    {healthPct}% HP
-                  </span>
-                  {' · '}
-                  {ow.driftScore.toLocaleString()} PTS
+                <div className="font-mono-num tabular-nums text-xl font-bold leading-tight text-amber-400 sm:text-2xl">
+                  ৳ {taxi.currentFareTaka.toLocaleString()}
                 </div>
-                {ow.bestTrapSpeedKmh > 0 && (
-                  <div className="font-mono-num text-[10px] text-orange-300">
-                    Best Trap: {ow.bestTrapSpeedKmh} km/h
-                  </div>
-                )}
+                <div className="font-mono-num tabular-nums text-[10px] text-emerald-300">
+                  Tip +৳ {taxi.tipTaka} · {taxi.fareMultiplier.toFixed(2)}x
+                </div>
+              </div>
+
+              <div className="hidden rounded-lg border border-white/15 bg-[#070a12]/92 px-3.5 py-2 sm:block">
+                <div className="flex items-center justify-between gap-3 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                  <span>{activeZone ? `${activeZone.name} · ${activeZone.bengaliName}` : 'Dhaka Taxi'}</span>
+                  <span>{telemetry.fps} FPS</span>
+                </div>
+                <div className="font-mono-num tabular-nums text-base font-bold leading-tight text-white">
+                  Shift ৳ {taxi.shiftEarningsTaka.toLocaleString()}
+                </div>
+                <div className="font-mono-num tabular-nums text-[11px] text-slate-300">
+                  Trips: {taxi.tripsCompleted} · Slow near stop to board
+                </div>
               </div>
             </div>
           ) : (
@@ -370,16 +354,30 @@ export const RacingHud: React.FC<RacingHudProps> = ({
             </div>
           )}
 
-          {/* Top-Right: Minimap & Action Controls */}
+          {/* Top-Right Action Controls */}
           <div className="flex items-start gap-2">
-            {!isCockpit && (
-              <div className="hidden overflow-hidden rounded-lg border border-cyan-500/25 bg-[#070a12]/90 p-1.5 sm:block">
-                <canvas ref={minimapRef} width={128} height={104} className="block" />
-              </div>
-            )}
-
             <div className="pointer-events-auto flex flex-col items-end gap-1.5">
               <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {ow && onTogglePhone && (
+                  <button
+                    type="button"
+                    onClick={onTogglePhone}
+                    className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold uppercase tracking-wider whitespace-nowrap ${
+                      phoneOpen
+                        ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                        : life && life.availableRequests.length > 0
+                          ? 'border-emerald-400/70 bg-emerald-950/90 text-emerald-200 hover:border-emerald-300'
+                          : 'border-white/20 bg-[#070a12]/90 text-slate-200 hover:border-cyan-400'
+                    }`}
+                    title="Open Smartphone Taxi App (T)"
+                  >
+                    <Phone className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Phone{life && life.availableRequests.length > 0 ? ` (${life.availableRequests.length})` : ''}
+                    </span>
+                  </button>
+                )}
+
                 {ow && onOpenWorldMap && (
                   <button
                     type="button"
@@ -421,6 +419,18 @@ export const RacingHud: React.FC<RacingHudProps> = ({
                   >
                     <Siren className="h-3.5 w-3.5 shrink-0" />
                     <span className="hidden sm:inline">Patrol</span>
+                  </button>
+                )}
+
+                {taxi && onOpenGarage && (
+                  <button
+                    type="button"
+                    onClick={onOpenGarage}
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-950/75 px-2.5 text-xs font-bold uppercase tracking-wider text-amber-200 hover:border-amber-300 whitespace-nowrap"
+                    title="Upgrade JAHID CAR in Garage"
+                  >
+                    <Wrench className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Upgrade Car</span>
                   </button>
                 )}
 
@@ -518,6 +528,55 @@ export const RacingHud: React.FC<RacingHudProps> = ({
             </div>
           )}
 
+          {ow && life && life.passengerBoardingPct > 0 && (
+            <div className="rounded-xl border border-emerald-400/60 bg-[#070a12]/95 px-5 py-2.5 text-center shadow-2xl">
+              <div className="font-display text-xs font-bold uppercase tracking-widest text-emerald-300">
+                {life.passengerStatusText}
+              </div>
+              <div className="mt-1.5 h-2 w-52 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-emerald-400 transition-all duration-75"
+                  style={{ width: `${life.passengerBoardingPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {ow && life && onToggleEnterExitVehicle && (
+            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+              {isOnFoot && life.nearVehicle && (
+                <button
+                  type="button"
+                  onClick={onToggleEnterExitVehicle}
+                  className="flex items-center gap-2 rounded-xl border border-amber-400/75 bg-amber-500 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-slate-950 shadow-xl hover:bg-amber-400 whitespace-nowrap"
+                >
+                  <DoorOpen className="h-4 w-4 shrink-0" />
+                  [E] Enter JAHID CAR
+                </button>
+              )}
+              {!isOnFoot && life.canExitVehicle && (
+                <button
+                  type="button"
+                  onClick={onToggleEnterExitVehicle}
+                  className="flex items-center gap-1.5 rounded-xl border border-white/25 bg-[#070a12]/92 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-slate-200 hover:border-amber-400 whitespace-nowrap"
+                >
+                  <DoorOpen className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  [E] Exit Taxi
+                </button>
+              )}
+              {!isOnFoot && life.fuelPct <= 1 && onInteractWorld && (
+                <button
+                  type="button"
+                  onClick={onInteractWorld}
+                  className="flex items-center gap-1.5 rounded-xl border border-orange-400 bg-orange-600 px-4 py-2 text-xs font-bold uppercase tracking-wider text-white shadow-xl hover:bg-orange-500 whitespace-nowrap"
+                >
+                  <Fuel className="h-4 w-4 shrink-0" />
+                  [F] Emergency Fuel Delivery (+35%)
+                </button>
+              )}
+            </div>
+          )}
+
           {ow?.nearbyLocation && (
             <div className="pointer-events-auto flex flex-col items-center gap-1.5 rounded-xl border border-white/20 bg-[#070a12]/95 px-5 py-3 text-center shadow-2xl">
               <div
@@ -531,14 +590,14 @@ export const RacingHud: React.FC<RacingHudProps> = ({
               </div>
               {(ow.nearbyLocation.type === 'garage' ||
                 ow.nearbyLocation.type === 'fuel_station') &&
-                onRepairAtStation && (
+                (onInteractWorld || onRepairAtStation) && (
                   <button
                     type="button"
-                    onClick={onRepairAtStation}
+                    onClick={onInteractWorld ?? onRepairAtStation}
                     className="mt-1 flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-emerald-500"
                   >
-                    <Wrench className="h-3.5 w-3.5" />
-                    Repair &amp; Refill Nitro
+                    <Fuel className="h-3.5 w-3.5" />
+                    [F] Refuel 100% &amp; Repair
                   </button>
                 )}
               {ow.nearbyLocation.type === 'street_race' &&
@@ -556,13 +615,46 @@ export const RacingHud: React.FC<RacingHudProps> = ({
             </div>
           )}
 
-          {telemetry.wrongWay && telemetry.status === 'racing' && (
+          {taxi && taxi.boardingProgress > 0 && taxi.phase !== 'trip_complete' && (
+            <div className="rounded-xl border border-emerald-400/60 bg-[#070a12]/95 px-6 py-3 text-center shadow-2xl">
+              <div className="font-display text-xs font-bold uppercase tracking-widest text-emerald-300">
+                {taxi.phase === 'to_pickup' ? 'Passenger Boarding...' : 'Passenger Exiting...'}
+              </div>
+              <div className="mt-2 h-2 w-52 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    taxi.phase === 'to_pickup' ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                  style={{ width: `${Math.round(taxi.boardingProgress * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {taxi && taxi.phase === 'trip_complete' && taxi.lastTripSummary && (
+            <div className="rounded-2xl border border-amber-400/60 bg-[#070a12]/95 px-7 py-4 text-center shadow-2xl">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+                Fare Collected · Trip #{taxi.tripsCompleted}
+              </div>
+              <div className="mt-1 font-display font-mono-num tabular-nums text-3xl font-bold text-amber-400">
+                +৳ {taxi.lastTripSummary.totalTaka.toLocaleString()}
+              </div>
+              <div className="mt-1 text-xs text-slate-300">
+                {taxi.lastTripSummary.pickupStopName} → {taxi.lastTripSummary.dropoffStopName}
+              </div>
+              <div className="mt-1 font-mono-num tabular-nums text-[11px] text-slate-400">
+                Fare ৳ {taxi.lastTripSummary.fareTaka} + Safe Tip ৳ {taxi.lastTripSummary.tipTaka}
+              </div>
+            </div>
+          )}
+
+          {!taxi && telemetry.wrongWay && telemetry.status === 'racing' && (
             <div className="rounded-lg border border-orange-500 bg-orange-950/95 px-5 py-2 font-display text-lg font-bold uppercase tracking-widest text-orange-300">
               Wrong Way — Turn Around
             </div>
           )}
 
-          {telemetry.drifting && telemetry.status === 'racing' && (
+          {!taxi && telemetry.drifting && telemetry.status === 'racing' && (
             <div className="rounded border border-cyan-400/60 bg-[#070a12]/90 px-3 py-1 font-display text-xs font-bold uppercase tracking-[0.25em] text-cyan-300">
               Drift +Nitro
             </div>
@@ -591,70 +683,228 @@ export const RacingHud: React.FC<RacingHudProps> = ({
           </div>
         )}
 
-        {/* BOTTOM ROW: Multi-Touch Controls + Speedometer Cluster */}
-        <div className="flex items-end justify-between gap-2 sm:gap-3">
-          {showTouchControls ? (
+        {/* BOTTOM ROW: GTA-Style Bottom-Left Minimap + Adaptive Controls + Telemetry */}
+        {isOnFoot ? (
+          <div className="flex items-end justify-between gap-2 sm:gap-3">
             <div
-              className={`pointer-events-auto flex touch-none select-none flex-col gap-1.5 ${
-                leftHanded ? 'order-3 items-end' : 'order-1 items-start'
+              className={`flex flex-col items-start gap-1.5 ${
+                leftHanded && showTouchControls ? 'order-3 items-end' : 'order-1 items-start'
               }`}
             >
-              {tiltSteering && (
-                <div className="flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-[#070a12]/88 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-cyan-300">
-                  <span>Tilt</span>
-                  <div className="relative h-1.5 w-14 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="absolute top-0 h-full w-2.5 -translate-x-1/2 rounded-full bg-cyan-400 transition-all duration-75"
-                      style={{
-                        left: `${Math.max(10, Math.min(90, 50 - ((telemetry.steerAngle ?? 0) / 0.56) * 40))}%`,
-                      }}
+              {!leftHanded && (
+                <div className="flex flex-col items-start gap-1.5">
+                  {life && (
+                    <TurnInstructionPanel
+                      life={life}
+                      onConfirmPickup={onConfirmPickup}
+                      onConfirmDropoff={onConfirmDropoff}
                     />
-                  </div>
-                  {onCalibrateTilt && (
-                    <button
-                      type="button"
-                      onClick={onCalibrateTilt}
-                      className="rounded bg-white/10 px-1.5 py-0.5 text-[8px] text-white hover:bg-cyan-500 hover:text-slate-950"
-                    >
-                      Zero
-                    </button>
                   )}
+                  <Minimap
+                    telemetry={telemetry}
+                    trackId={trackId}
+                    orientation={minimapMode}
+                    size={minimapSize}
+                    onToggleOrientation={onToggleMinimapMode}
+                    onOpenFullMap={onOpenWorldMap}
+                  />
                 </div>
               )}
-              <div className="flex items-end gap-1.5 sm:gap-2">
+
+              {showTouchControls && onCharacterTouchInput ? (
+                <div className="pointer-events-auto flex touch-none select-none flex-col items-center gap-1">
+                  <button
+                    type="button"
+                    {...holdButtonProps(
+                      () => onCharacterTouchInput({ moveY: 1 }),
+                      () => onCharacterTouchInput({ moveY: 0 }),
+                    )}
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/30 bg-[#070a12]/88 font-display text-lg font-bold text-white active:bg-cyan-500/40"
+                    aria-label="Walk Forward"
+                  >
+                    ▲
+                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      {...holdButtonProps(
+                        () => onCharacterTouchInput({ moveX: -1 }),
+                        () => onCharacterTouchInput({ moveX: 0 }),
+                      )}
+                      className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/30 bg-[#070a12]/88 font-display text-lg font-bold text-white active:bg-cyan-500/40"
+                      aria-label="Walk Left"
+                    >
+                      ◀
+                    </button>
+                    <button
+                      type="button"
+                      {...holdButtonProps(
+                        () => onCharacterTouchInput({ moveY: -1 }),
+                        () => onCharacterTouchInput({ moveY: 0 }),
+                      )}
+                      className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/30 bg-[#070a12]/88 font-display text-lg font-bold text-white active:bg-cyan-500/40"
+                      aria-label="Walk Back"
+                    >
+                      ▼
+                    </button>
+                    <button
+                      type="button"
+                      {...holdButtonProps(
+                        () => onCharacterTouchInput({ moveX: 1 }),
+                        () => onCharacterTouchInput({ moveX: 0 }),
+                      )}
+                      className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/30 bg-[#070a12]/88 font-display text-lg font-bold text-white active:bg-cyan-500/40"
+                      aria-label="Walk Right"
+                    >
+                      ▶
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="hidden rounded-lg border border-white/10 bg-[#070a12]/88 px-3 py-1.5 text-[11px] font-medium tracking-wider text-slate-300 md:block">
+                  WASD Walk · Shift Sprint · E Enter Car · G Pickup · T Phone · M Map
+                </div>
+              )}
+            </div>
+
+            <div className="order-2 hidden items-center gap-3 rounded-xl border border-emerald-400/35 bg-[#070a12]/90 px-4 py-2.5 text-xs sm:flex">
+              <span className="font-display font-bold uppercase tracking-wider text-emerald-300">
+                On Foot
+              </span>
+              <span className="text-slate-300">
+                {life?.nearVehicle
+                  ? 'Standing beside JAHID CAR — Press E to Drive'
+                  : 'Walk to JAHID CAR (yellow icon on minimap)'}
+              </span>
+            </div>
+
+            {showTouchControls && onCharacterTouchInput && (
+              <div
+                className={`pointer-events-auto flex touch-none select-none flex-col items-end gap-1.5 ${
+                  leftHanded ? 'order-1 items-start' : 'order-3 items-end'
+                }`}
+              >
+                {leftHanded && (
+                  <div className="flex flex-col items-start gap-1.5">
+                    {life && (
+                      <TurnInstructionPanel
+                        life={life}
+                        onConfirmPickup={onConfirmPickup}
+                        onConfirmDropoff={onConfirmDropoff}
+                      />
+                    )}
+                    <Minimap
+                      telemetry={telemetry}
+                      trackId={trackId}
+                      orientation={minimapMode}
+                      size={minimapSize}
+                      onToggleOrientation={onToggleMinimapMode}
+                      onOpenFullMap={onOpenWorldMap}
+                    />
+                  </div>
+                )}
                 <button
                   type="button"
                   {...holdButtonProps(
-                    () => onTouchInput({ steering: 1 }),
-                    () => onTouchInput({ steering: 0 }),
+                    () => onCharacterTouchInput({ sprint: true }),
+                    () => onCharacterTouchInput({ sprint: false }),
                   )}
-                  className="flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/30 bg-[#070a12]/85 font-display text-2xl font-bold text-white active:scale-95 active:border-cyan-400 active:bg-cyan-500/40 sm:h-18 sm:w-18"
-                  aria-label="Steer Left"
+                  className="flex h-16 w-20 items-center justify-center rounded-2xl border border-cyan-400/55 bg-cyan-950/88 text-xs font-bold uppercase tracking-wider text-cyan-200 active:bg-cyan-500 active:text-slate-950"
                 >
-                  ◀
-                </button>
-                <button
-                  type="button"
-                  {...holdButtonProps(
-                    () => onTouchInput({ steering: -1 }),
-                    () => onTouchInput({ steering: 0 }),
-                  )}
-                  className="flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/30 bg-[#070a12]/85 font-display text-2xl font-bold text-white active:scale-95 active:border-cyan-400 active:bg-cyan-500/40 sm:h-18 sm:w-18"
-                  aria-label="Steer Right"
-                >
-                  ▶
+                  SPRINT
                 </button>
               </div>
-            </div>
-          ) : !isCockpit ? (
-            <div className="hidden rounded-lg border border-white/10 bg-[#070a12]/85 px-3 py-1.5 text-[11px] font-medium tracking-wider text-slate-400 sm:block">
-              {ow
-                ? 'WASD Drive · Space Drift · Shift Nitro · L Lights · C Camera · M Map · P Patrol · Esc Pause'
-                : 'WASD Drive · Space Handbrake · Shift Nitro · L Lights · C Camera · Esc Pause'}
-            </div>
-          ) : (
-            <div />
-          )}
+            )}
+          </div>
+        ) : (
+        <div className="flex items-end justify-between gap-2 sm:gap-3">
+          {/* Bottom-Left Column: Turn Panel + Minimap + Steering/Key Legend */}
+          <div
+            className={`flex flex-col gap-1.5 ${
+              leftHanded && showTouchControls ? 'order-3 items-end' : 'order-1 items-start'
+            }`}
+          >
+            {!isCockpit && !(leftHanded && showTouchControls) && (
+              <div className="flex flex-col items-start gap-1.5">
+                {ow && life && (
+                  <TurnInstructionPanel
+                    life={life}
+                    onConfirmPickup={onConfirmPickup}
+                    onConfirmDropoff={onConfirmDropoff}
+                  />
+                )}
+                <Minimap
+                  telemetry={telemetry}
+                  trackId={trackId}
+                  orientation={minimapMode}
+                  size={minimapSize}
+                  onToggleOrientation={onToggleMinimapMode}
+                  onOpenFullMap={onOpenWorldMap}
+                />
+              </div>
+            )}
+
+            {showTouchControls ? (
+              <div className="pointer-events-auto flex touch-none select-none flex-col gap-1.5">
+                {tiltSteering && (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-[#070a12]/88 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+                    <span>Tilt</span>
+                    <div className="relative h-1.5 w-14 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="absolute top-0 h-full w-2.5 -translate-x-1/2 rounded-full bg-cyan-400 transition-all duration-75"
+                        style={{
+                          left: `${Math.max(10, Math.min(90, 50 - ((telemetry.steerAngle ?? 0) / 0.56) * 40))}%`,
+                        }}
+                      />
+                    </div>
+                    {onCalibrateTilt && (
+                      <button
+                        type="button"
+                        onClick={onCalibrateTilt}
+                        className="rounded bg-white/10 px-1.5 py-0.5 text-[8px] text-white hover:bg-cyan-500 hover:text-slate-950"
+                      >
+                        Zero
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex items-end gap-1.5 sm:gap-2">
+                  <button
+                    type="button"
+                    {...holdButtonProps(
+                      () => onTouchInput({ steering: 1 }),
+                      () => onTouchInput({ steering: 0 }),
+                    )}
+                    className="flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/30 bg-[#070a12]/85 font-display text-2xl font-bold text-white active:scale-95 active:border-cyan-400 active:bg-cyan-500/40 sm:h-18 sm:w-18"
+                    aria-label="Steer Left"
+                  >
+                    ◀
+                  </button>
+                  <button
+                    type="button"
+                    {...holdButtonProps(
+                      () => onTouchInput({ steering: -1 }),
+                      () => onTouchInput({ steering: 0 }),
+                    )}
+                    className="flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/30 bg-[#070a12]/85 font-display text-2xl font-bold text-white active:scale-95 active:border-cyan-400 active:bg-cyan-500/40 sm:h-18 sm:w-18"
+                    aria-label="Steer Right"
+                  >
+                    ▶
+                  </button>
+                </div>
+              </div>
+            ) : !isCockpit ? (
+              <div className="hidden rounded-lg border border-white/10 bg-[#070a12]/85 px-3 py-1.5 text-[11px] font-medium tracking-wider text-slate-400 md:block">
+                {ow
+                  ? 'WASD Drive · Space Drift · E Exit · G Pickup · F Refuel · T Phone · M Map'
+                  : taxi
+                    ? 'WASD Drive · Space Brake · H Horn · L Lights · C Camera · Esc Pause'
+                    : 'WASD Drive · Space Handbrake · Shift Nitro · L Lights · C Camera · Esc Pause'}
+              </div>
+            ) : (
+              <div />
+            )}
+          </div>
 
           {!isCockpit && (
             <div
@@ -732,6 +982,25 @@ export const RacingHud: React.FC<RacingHudProps> = ({
                 leftHanded ? 'order-1' : 'order-3'
               }`}
             >
+              {!isCockpit && leftHanded && (
+                <div className="mr-1 flex flex-col items-start gap-1.5">
+                  {ow && life && (
+                    <TurnInstructionPanel
+                      life={life}
+                      onConfirmPickup={onConfirmPickup}
+                      onConfirmDropoff={onConfirmDropoff}
+                    />
+                  )}
+                  <Minimap
+                    telemetry={telemetry}
+                    trackId={trackId}
+                    orientation={minimapMode}
+                    size={minimapSize}
+                    onToggleOrientation={onToggleMinimapMode}
+                    onOpenFullMap={onOpenWorldMap}
+                  />
+                </div>
+              )}
               <div className="flex flex-col gap-1.5 sm:gap-2">
                 <button
                   type="button"
@@ -777,27 +1046,40 @@ export const RacingHud: React.FC<RacingHudProps> = ({
             </div>
           )}
         </div>
+        )}
 
         {/* PAUSE MODAL */}
         {telemetry.status === 'paused' && (
           <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
             <div className="w-full max-w-sm rounded-2xl border border-cyan-500/30 bg-[#0b0f19] p-6 shadow-2xl">
               <h2 className="font-display text-2xl font-bold uppercase tracking-wider text-white">
-                {ow ? 'Free Roam Paused' : 'Race Paused'}
+                {ow ? 'Free Roam Paused' : taxi ? 'Dhaka Taxi Paused' : 'Race Paused'}
               </h2>
               <p className="mt-1 text-sm text-slate-400">
                 {ow
                   ? 'Explore all 4 cities or jump to another district via the World Map.'
-                  : 'Take a breather or adjust your racing line.'}
+                  : taxi
+                    ? `Trips completed: ${taxi.tripsCompleted} · Shift Earned: ৳ ${taxi.shiftEarningsTaka.toLocaleString()}`
+                    : 'Take a breather or adjust your racing line.'}
               </p>
               <div className="mt-5 flex flex-col gap-2.5">
                 <button
                   type="button"
                   onClick={onPause}
-                  className="w-full rounded-xl bg-cyan-500 py-3 font-display text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-cyan-400"
+                  className="w-full rounded-xl bg-cyan-500 py-3 font-display text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-cyan-400 whitespace-nowrap"
                 >
                   Resume Driving
                 </button>
+                {onOpenGarage && (
+                  <button
+                    type="button"
+                    onClick={onOpenGarage}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 font-display text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 whitespace-nowrap"
+                  >
+                    <Wrench className="h-4 w-4 shrink-0" />
+                    Upgrade Car in Garage (৳)
+                  </button>
+                )}
                 {onToggleTouchControls && (
                   <button
                     type="button"
@@ -836,15 +1118,15 @@ export const RacingHud: React.FC<RacingHudProps> = ({
                 <button
                   type="button"
                   onClick={onRestart}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#121826] py-3 text-sm font-semibold text-white hover:border-cyan-400/50"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#121826] py-3 text-sm font-semibold text-white hover:border-cyan-400/50 whitespace-nowrap"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  {ow ? 'Reset to Metro Hub' : 'Restart Circuit'}
+                  {ow ? 'Reset to Metro Hub' : taxi ? 'Restart Taxi Shift' : 'Restart Circuit'}
                 </button>
                 <button
                   type="button"
                   onClick={onExitToMenu}
-                  className="w-full rounded-xl border border-white/10 bg-transparent py-3 text-sm font-semibold text-slate-300 hover:bg-white/5"
+                  className="w-full rounded-xl border border-white/10 bg-transparent py-3 text-sm font-semibold text-slate-300 hover:bg-white/5 whitespace-nowrap"
                 >
                   Return to Main Menu
                 </button>

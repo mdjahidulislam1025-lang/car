@@ -276,6 +276,7 @@ export function stepVehiclePhysics(
   totalLaps: number,
   raceElapsedMs: number,
   dt: number,
+  options?: { freeDrive?: boolean },
 ): StepPhysicsResult {
   const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
   const throttle = clamp(input.throttle, 0, 1);
@@ -451,9 +452,9 @@ export function stepVehiclePhysics(
   state.pitch = damp(state.pitch, targetPitch, 10, clampedDt);
   state.roll = damp(state.roll, targetRoll, 10, clampedDt);
 
-  // Wrong-way detection
+  // Wrong-way detection (disabled in freeDrive / Dhaka Taxi mode so driver can turn around for passengers)
   const headingDot = nfx * proj.sample.tx + nfz * proj.sample.tz;
-  state.wrongWay = state.speedKmh > 18 && headingDot < -0.35;
+  state.wrongWay = options?.freeDrive ? false : state.speedKmh > 18 && headingDot < -0.35;
 
   // Sequential checkpoint & lap progression
   const newProgress = proj.sample.t;
@@ -480,7 +481,7 @@ export function stepVehiclePhysics(
         state.currentLapStartMs = raceElapsedMs;
         lapCompleted = true;
 
-        if (state.lap >= totalLaps) {
+        if (!options?.freeDrive && state.lap >= totalLaps) {
           state.finished = true;
           state.finishTimeMs = raceElapsedMs;
         } else {
@@ -669,4 +670,30 @@ export {
   type TrafficUnitState,
   type WorldObstacleCircle,
 } from './openWorldPhysics';
+
+export {
+  RoadGraphNavigator,
+  RoadGraph,
+  RoutePlanner,
+  RouteTracker,
+  NavigationManager,
+  type RoadRouteResult,
+  type RoadGraphNode,
+  type RoadGraphEdge,
+  type NearestRoadQueryResult,
+  type PlannedRoadRoute,
+  type PlanRouteOptions,
+  type RouteTrackingUpdate,
+  type NavigationTargetSpec,
+} from './navigation';
+
+export {
+  stepCharacterPhysics,
+  canEnterVehicle,
+  findSafeExitTransform,
+  computeVehicleDoorPosition,
+  type CharacterControlInput,
+  type ParkedVehicleCollider,
+} from './character';
+
 

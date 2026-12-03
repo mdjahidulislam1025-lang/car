@@ -16,6 +16,7 @@ import {
   DEFAULT_UPGRADES,
   VEHICLE_CATALOG,
   computeEffectiveVehicleSpecs,
+  computeTaxiFareMultiplier,
   getUpgradeCost,
 } from '@street-racing/game-config';
 import type {
@@ -105,6 +106,8 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
     ...(ownedRecord?.upgrades ?? {}),
   };
   const effectiveSpecs = computeEffectiveVehicleSpecs(catalogCar.specifications, upgrades);
+  const fareMultiplier = computeTaxiFareMultiplier(upgrades, catalogCar);
+  const fareBonusPct = Math.round((fareMultiplier - 1) * 100);
 
   // Active equipped car for side-by-side comparison
   const activeOwned = garage.find((g) => g.selected) ?? garage[0];
@@ -177,8 +180,8 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
           <div className="hidden rounded-lg border border-white/10 bg-[#090d16]/90 px-3 py-2 text-xs text-slate-300 lg:block">
             Drag car to rotate 360°
           </div>
-          <div className="rounded-lg border border-orange-500/35 bg-[#090d16]/95 px-4 py-2 font-mono-num text-sm font-bold text-orange-400">
-            {coins.toLocaleString()} CR
+          <div className="rounded-lg border border-emerald-500/45 bg-[#090d16]/95 px-4 py-2 font-mono-num tabular-nums text-sm font-bold text-emerald-400 whitespace-nowrap">
+            ৳ {coins.toLocaleString()}
           </div>
         </div>
       </div>
@@ -314,6 +317,12 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                 {effectiveSpecs.weightKg} kg
               </span>
             </div>
+            <div>
+              <span className="text-slate-400">TAXI FARE </span>
+              <span className="font-mono-num tabular-nums font-bold text-emerald-400">
+                +{fareBonusPct}% (×{fareMultiplier.toFixed(2)})
+              </span>
+            </div>
           </div>
 
           {/* Primary Equip / Buy / Sell Action */}
@@ -323,10 +332,10 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                 type="button"
                 onClick={() => onSellVehicle?.(catalogCar.vehicleId)}
                 className="flex items-center gap-1 rounded-lg border border-orange-500/40 bg-orange-950/30 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-orange-300 hover:bg-orange-500/20 whitespace-nowrap"
-                title="Sell vehicle for 60% credit refund"
+                title="Sell vehicle for 60% Taka refund"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Sell +{sellRefund.toLocaleString()} CR
+                Sell +৳ {sellRefund.toLocaleString()}
               </button>
             )}
             {ownedRecord ? (
@@ -355,7 +364,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                     <Lock className="h-3.5 w-3.5" /> Req Lv.{catalogCar.unlockLevel}
                   </>
                 ) : (
-                  <>Buy · {catalogCar.priceCoins.toLocaleString()} CR</>
+                  <>Buy · ৳ {catalogCar.priceCoins.toLocaleString()}</>
                 )}
               </button>
             )}
@@ -411,8 +420,8 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                           OWNED
                         </span>
                       ) : (
-                        <span className="font-mono-num text-[10px] font-bold text-orange-400">
-                          {car.priceCoins.toLocaleString()} CR
+                        <span className="font-mono-num tabular-nums text-[10px] font-bold text-emerald-400">
+                          ৳ {car.priceCoins.toLocaleString()}
                         </span>
                       )}
                     </div>
@@ -675,14 +684,24 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
 
         {/* Tab 4: 5-Component Performance Tuning */}
         {tab === 'tuning' && ownedRecord && (
-          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          <div className="mt-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/25 px-3.5 py-2 text-xs text-slate-200">
+              <span>
+                Upgrade <strong className="text-white">{catalogCar.model}</strong> with earned Taka to boost driving feel and earn{' '}
+                <strong className="text-emerald-400">+6% higher Taxi Fare</strong> per level.
+              </span>
+              <span className="font-mono-num tabular-nums font-bold text-emerald-400">
+                Current Multiplier: ×{fareMultiplier.toFixed(2)}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
             {(
               [
-                ['engineLevel', 'Engine & ECU', '+8 km/h & +45 HP'],
-                ['turboLevel', 'Twin Turbo', '+5 km/h & +3 Accel'],
-                ['brakesLevel', 'Carbon Brakes', '+3 Braking Power'],
-                ['handlingLevel', 'Coilover Aero', '+3 Grip & -15kg'],
-                ['nitroLevel', 'Twin Nitrous', '+6 Nitro Capacity'],
+                ['engineLevel', 'Engine & ECU', '+8 km/h · +6% ৳ Fare'],
+                ['turboLevel', 'Twin Turbo', '+5 km/h · +6% ৳ Fare'],
+                ['brakesLevel', 'Street Brakes', '+3 Braking · +6% ৳ Fare'],
+                ['handlingLevel', 'Comfort Suspension', '+3 Grip · +6% ৳ Fare'],
+                ['nitroLevel', 'High-Flow Fuel', '+6 Boost · +6% ৳ Fare'],
               ] as Array<[keyof VehicleUpgrades, string, string]>
             ).map(([part, title, effect]) => {
               const lvl = upgrades[part] ?? 0;
@@ -700,7 +719,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                       <div
                         key={pip}
                         className={`h-1.5 flex-1 rounded-full ${
-                          pip <= lvl ? 'bg-cyan-400' : 'bg-slate-700'
+                          pip <= lvl ? 'bg-emerald-400' : 'bg-slate-700'
                         }`}
                       />
                     ))}
@@ -709,13 +728,14 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
                     type="button"
                     disabled={maxed || coins < cost}
                     onClick={() => onUpgradePart(catalogCar.vehicleId, part)}
-                    className="mt-2.5 w-full rounded-lg bg-cyan-500 py-1.5 font-mono-num text-[11px] font-bold uppercase text-slate-950 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500"
+                    className="mt-2.5 w-full rounded-lg bg-emerald-500 py-1.5 font-mono-num tabular-nums text-[11px] font-bold uppercase text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 whitespace-nowrap"
                   >
-                    {maxed ? 'MAXED' : `Upgrade · ${cost} CR`}
+                    {maxed ? 'MAXED' : `Upgrade · ৳ ${cost}`}
                   </button>
                 </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>

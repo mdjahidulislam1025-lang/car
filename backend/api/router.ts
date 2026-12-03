@@ -446,6 +446,7 @@ export function createApiRouter(mpContext?: MultiplayerContext) {
     trackId: z.string().min(1).max(64),
     vehicleId: z.string().min(1).max(64),
     mode: z.enum([
+      'taxi',
       'quick_race',
       'street_race',
       'circuit',
@@ -460,10 +461,11 @@ export function createApiRouter(mpContext?: MultiplayerContext) {
     ]),
     position: z.number().int().min(1).max(8),
     totalRacers: z.number().int().min(1).max(8),
-    finishTimeMs: z.number().int().min(8000).max(3600000),
+    finishTimeMs: z.number().int().min(1000).max(3600000),
     bestLapMs: z.number().int().min(0).max(3600000),
     checkpoints: z.number().int().min(0).max(500),
     careerChallengeId: z.string().optional(),
+    taxiFareCoins: z.number().int().min(50).max(4800).optional(),
   });
 
   router.post('/races/validate', requireAuth, (req: AuthedRequest, res) => {
@@ -473,6 +475,9 @@ export function createApiRouter(mpContext?: MultiplayerContext) {
     }
     const caller = req.caller!;
     const d = parsed.data;
+    if (d.mode !== 'taxi' && d.finishTimeMs < 8000) {
+      return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid finishTimeMs' });
+    }
     const idempKey = `race:${caller.uid}:${d.raceId}`;
     const existing = securityLedger.getIdempotent(idempKey);
     if (existing) return res.status(existing.statusCode).json(existing.body);
@@ -482,7 +487,10 @@ export function createApiRouter(mpContext?: MultiplayerContext) {
     let xpAwarded = Math.max(80, 360 - (d.position - 1) * 55);
     let unlockedVehicleId: string | undefined;
 
-    if (d.mode === 'time_trial') {
+    if (d.mode === 'taxi') {
+      coinsAwarded = Math.min(4800, Math.max(80, d.taxiFareCoins ?? 180));
+      xpAwarded = Math.min(600, Math.max(60, Math.round(coinsAwarded * 0.45)));
+    } else if (d.mode === 'time_trial') {
       coinsAwarded = 250;
       xpAwarded = 180;
     } else if (d.mode === 'drift' || d.mode === 'police_chase') {
@@ -746,6 +754,112 @@ export function createApiRouter(mpContext?: MultiplayerContext) {
 
     if (typeof idempHeader === 'string' && idempHeader.length > 0) {
       securityLedger.setIdempotent(`claim:${idempHeader}`, 200, body);
+    }
+    return res.json(body);
+  });
+
+  const taxiCompleteSchema = z.object({
+    tripId: z.string().min(4).max(128),
+    vehicleId: z.string().min(2).max(64),
+    distanceMeters: z.number().int().min(50).max(25000),
+    rating: z.number().min(1).max(5).default(5),
+    pickupName: z.string().min(2).max(120),
+    destinationName: z.string().min(2).max(120),
+  });
+
+  router.post('/taxi/complete', requireAuth, async (req: AuthedRequest, res) => {
+    const idempHeader = req.headers['idempotency-key'];
+    if (typeof idempHeader === 'string' && idempHeader.length > 0) {
+      const cached = securityLedger.getIdempotent(`taxi:${idempHeader}`);
+      if (cached) return res.status(cached.statusCode).json(cached.body);
+    }
+
+    const parsed = taxiCompleteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+    }
+
+    const caller = req.caller!;
+    const { tripId, vehicleId, distanceMeters, rating, pickupName, destinationName } = parsed.data;
+
+    if (securityLedger.hasUsedTransaction(tripId)) {
+      return res.status(409).json({ error: 'DUPLICATE_TRIP_REWARD' });
+    }
+    securityLedger.markTransactionUsed(tripId);
+
+    const profile = getOrSeedPreviewProfile(caller);
+    const vipMult = profile.vipPass ? 1.25 : 1.0;
+    const baseFare = 120;
+    const distFare = Math.round(distanceMeters * 0.42);
+    const tipBonus = rating >= 4.7 ? Math.round((baseFare + distFare) * 0.18) : 25;
+    const coinsAwarded = Math.min(4800, Math.round((baseFare + distFare + tipBonus) * vipMult));
+    const xpAwarded = Math.min(800, Math.round((55 + distanceMeters * 0.14) * vipMult));
+
+    profile.coins += coinsAwarded;
+    profile.xp += xpAwarded;
+    profile.level = Math.max(1, Math.floor(1 + Math.sqrt(profile.xp / 200)));
+
+    const rewardSignature = signRewardGrant({
+      uid: caller.uid,
+      referenceId: tripId,
+      coins: coinsAwarded,
+      xp: xpAwarded,
+    });
+
+    const adminDb = getAdminFirestore();
+    if (adminDb && !caller.isGuest) {
+      try {
+        await adminDb.runTransaction(async (tx) => {
+          const tripRef = adminDb.collection('rewardClaims').doc(tripId);
+          const tripSnap = await tx.get(tripRef);
+          if (tripSnap.exists) {
+            throw new Error('DUPLICATE_TRIP_REWARD');
+          }
+          tx.set(tripRef, {
+            claimId: tripId,
+            uid: caller.uid,
+            rewardType: 'taxi_fare',
+            pickupName,
+            destinationName,
+            vehicleId,
+            distanceMeters,
+            rating,
+            amountCoins: coinsAwarded,
+            amountXp: xpAwarded,
+            status: 'claimed',
+            createdAt: FieldValue.serverTimestamp(),
+          });
+          tx.set(
+            adminDb.collection('users').doc(caller.uid),
+            {
+              coins: FieldValue.increment(coinsAwarded),
+              xp: FieldValue.increment(xpAwarded),
+              level: profile.level,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+        });
+      } catch (err) {
+        logEvent('WARN', 'admin_taxi_tx_failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const body = {
+      completed: true,
+      tripId,
+      coinsAwarded,
+      xpAwarded,
+      rewardSignature,
+      totalCoins: profile.coins,
+      totalXp: profile.xp,
+      level: profile.level,
+    };
+
+    if (typeof idempHeader === 'string' && idempHeader.length > 0) {
+      securityLedger.setIdempotent(`taxi:${idempHeader}`, 200, body);
     }
     return res.json(body);
   });

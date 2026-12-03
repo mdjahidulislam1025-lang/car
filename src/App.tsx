@@ -31,10 +31,12 @@ import {
   TRACK_CATALOG,
   VEHICLE_CATALOG,
   computeLevelState,
+  computeTaxiFareMultiplier,
   getUpgradeCost,
 } from '@street-racing/game-config';
 import {
   StreetRacingEngine,
+  type TaxiLifeCompletionEvent,
   getRecommendedGraphicsPreset,
   preloadTrackAssets,
 } from '@street-racing/game-engine';
@@ -48,6 +50,7 @@ import {
   RaceResultModal,
   RacingHud,
   SinglePlayerModal,
+  SmartphoneTaxiApp,
   StoreMonetizationModal,
 } from '@street-racing/game-ui';
 import type {
@@ -67,6 +70,8 @@ import type {
   RaceResultEntry,
   RaceRoom,
   RaceTelemetrySnapshot,
+  SaveGameSnapshot,
+  TaxiTripSummary,
   UserProfile,
   VehiclePaintConfig,
   VehicleUpgrades,
@@ -141,8 +146,22 @@ interface PendingResultSummary {
 
 const STORAGE_SETTINGS_KEY = 'sr_settings_v1';
 const STORAGE_GUEST_ID_KEY = 'sr_guest_uid_v1';
+const STORAGE_GUEST_PROFILE_KEY = 'sr_guest_profile_v1';
+const STORAGE_GUEST_GARAGE_KEY = 'sr_guest_garage_v1';
 const STORAGE_GHOSTS_KEY = 'sr_ghosts_v1';
 const STORAGE_LAST_SESSION_KEY = 'sr_last_session_v1';
+const STORAGE_METRO_SAVE_KEY = 'sr_metro_life_save_v1';
+
+function loadMetroSave(): SaveGameSnapshot | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_METRO_SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SaveGameSnapshot;
+    return parsed && parsed.version === 1 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 function loadLastSavedSession(): LastSavedSession | null {
   try {
@@ -163,6 +182,55 @@ function getOrCreateGuestUid(): string {
   return created;
 }
 
+function loadGuestProfile(guestUid: string): UserProfile {
+  const fallback: UserProfile = {
+    uid: guestUid,
+    username: 'JahidDriver',
+    displayName: 'JahidDriver',
+    photoURL: '',
+    email: '',
+    level: 1,
+    xp: 0,
+    coins: 500,
+    totalRaces: 0,
+    totalWins: 0,
+    bestLapByTrack: {},
+    completedCareerIds: [],
+    isGuest: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_GUEST_PROFILE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    return { ...fallback, ...parsed, uid: guestUid, isGuest: true };
+  } catch {
+    return fallback;
+  }
+}
+
+function loadGuestGarage(): OwnedVehicleRecord[] {
+  const fallback: OwnedVehicleRecord[] = [
+    {
+      vehicleId: 'sr_apex_gt',
+      owned: true,
+      selected: true,
+      upgrades: { ...DEFAULT_UPGRADES },
+      paint: { ...DEFAULT_PAINT, bodyColor: VEHICLE_CATALOG[0].defaultColor },
+      acquiredAt: new Date().toISOString(),
+    },
+  ];
+  try {
+    const raw = localStorage.getItem(STORAGE_GUEST_GARAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as OwnedVehicleRecord[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function loadInitialSettings(): GameSettings {
   const isTouchDevice =
     typeof window !== 'undefined' &&
@@ -181,6 +249,11 @@ function loadInitialSettings(): GameSettings {
         showTouchControls: isTouchDevice,
         tiltSteering: isTouchDevice,
         cameraMode: 'chase',
+        minimapMode: 'rotating',
+        minimapSize: 'medium',
+        voiceGuidanceEnabled: true,
+        voiceGuidanceVolume: 0.8,
+        routePreference: 'fastest',
         ...parsed,
       };
     }
@@ -195,6 +268,11 @@ function loadInitialSettings(): GameSettings {
     showTouchControls: isTouchDevice,
     tiltSteering: isTouchDevice,
     cameraMode: 'chase',
+    minimapMode: 'rotating',
+    minimapSize: 'medium',
+    voiceGuidanceEnabled: true,
+    voiceGuidanceVolume: 0.8,
+    routePreference: 'fastest',
   };
 }
 
@@ -241,34 +319,9 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadInitialSettings());
   const [cameraMode, setCameraMode] = useState<CameraViewMode>(settings.cameraMode);
 
-  const [profile, setProfile] = useState<UserProfile>({
-    uid: guestUid,
-    username: 'ApexDriver',
-    displayName: 'ApexDriver',
-    photoURL: '',
-    email: '',
-    level: 1,
-    xp: 0,
-    coins: 500,
-    totalRaces: 0,
-    totalWins: 0,
-    bestLapByTrack: {},
-    completedCareerIds: [],
-    isGuest: true,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  });
+  const [profile, setProfile] = useState<UserProfile>(() => loadGuestProfile(guestUid));
 
-  const [garage, setGarage] = useState<OwnedVehicleRecord[]>([
-    {
-      vehicleId: 'sr_apex_gt',
-      owned: true,
-      selected: true,
-      upgrades: { ...DEFAULT_UPGRADES },
-      paint: { ...DEFAULT_PAINT, bodyColor: VEHICLE_CATALOG[0].defaultColor },
-      acquiredAt: new Date().toISOString(),
-    },
-  ]);
+  const [garage, setGarage] = useState<OwnedVehicleRecord[]>(() => loadGuestGarage());
 
   const [previewVehicleId, setPreviewVehicleId] = useState<string>('sr_apex_gt');
   const [dailyReward, setDailyReward] = useState<DailyRewardState | null>(null);
@@ -290,6 +343,8 @@ export default function App() {
   });
   const [raceResult, setRaceResult] = useState<PendingResultSummary | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [metroSave, setMetroSave] = useState<SaveGameSnapshot | null>(() => loadMetroSave());
   const [lastSession, setLastSession] = useState<LastSavedSession | null>(() =>
     loadLastSavedSession(),
   );
@@ -382,6 +437,25 @@ export default function App() {
     }
   }, []);
 
+  // Persist guest profile & garage locally across reloads
+  useEffect(() => {
+    if (firebaseUser) return;
+    try {
+      localStorage.setItem(STORAGE_GUEST_PROFILE_KEY, JSON.stringify(profile));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [firebaseUser, profile]);
+
+  useEffect(() => {
+    if (firebaseUser) return;
+    try {
+      localStorage.setItem(STORAGE_GUEST_GARAGE_KEY, JSON.stringify(garage));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [firebaseUser, garage]);
+
   // Hydrate user profile from backend (Guest) or Firestore (Verified Firebase User)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -421,8 +495,10 @@ export default function App() {
           );
         }
       } else {
-        // Hydrate Guest profile via REST API
+        // Hydrate Guest profile via REST API unless local guest progression already exists
         try {
+          const localGuest = loadGuestProfile(guestUid);
+          const localGarage = loadGuestGarage();
           const apiBase = (import.meta.env.VITE_API_BASE_URL as string) || '';
           const headers = { 'x-guest-uid': guestUid };
           const [meRes, garageRes, histRes] = await Promise.all([
@@ -431,14 +507,18 @@ export default function App() {
             fetch(`${apiBase}/v1/races/history`, { headers }),
           ]);
           if (meRes.ok) {
-            const p = (await meRes.json()) as UserProfile;
-            setProfile(p);
+            const remoteP = (await meRes.json()) as UserProfile;
+            setProfile(remoteP.xp > localGuest.xp ? remoteP : localGuest);
           }
           if (garageRes.ok) {
             const g = (await garageRes.json()) as { vehicles: OwnedVehicleRecord[] };
-            if (g.vehicles.length > 0) {
-              setGarage(g.vehicles);
-              const sel = g.vehicles.find((v) => v.selected) ?? g.vehicles[0];
+            const chosen =
+              localGarage.length >= g.vehicles.length && localGuest.xp >= 0
+                ? localGarage
+                : g.vehicles;
+            if (chosen.length > 0) {
+              setGarage(chosen);
+              const sel = chosen.find((v) => v.selected) ?? chosen[0];
               setPreviewVehicleId(sel.vehicleId);
             }
           }
@@ -447,7 +527,7 @@ export default function App() {
             setRaceHistory(h.races ?? []);
           }
         } catch {
-          // Offline fallback keeps starter profile/garage active
+          // Offline fallback keeps local guest profile/garage active
         }
       }
       void refreshLeaderboard();
@@ -635,6 +715,196 @@ export default function App() {
     [getApiAuthHeaders, refreshLeaderboard],
   );
 
+  const handleTaxiTripComplete = useCallback(
+    async (summary: TaxiTripSummary) => {
+      const curProfile = profileRef.current;
+      const tripId = `taxi_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let coinsAwarded = Math.min(4800, Math.max(80, summary.totalTaka));
+      let xpAwarded = Math.min(600, Math.max(60, Math.round(coinsAwarded * 0.45)));
+
+      try {
+        const headers = await getApiAuthHeaders();
+        const apiBase = (import.meta.env.VITE_API_BASE_URL as string) || '';
+        const res = await fetch(`${apiBase}/v1/races/validate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({
+            raceId: tripId,
+            trackId: activeRaceRef.current.trackId,
+            vehicleId: summary.vehicleId,
+            mode: 'taxi',
+            position: 1,
+            totalRacers: 1,
+            finishTimeMs: Math.max(1000, Math.round(summary.tripTimeMs || 10000)),
+            bestLapMs: 0,
+            checkpoints: 1,
+            taxiFareCoins: summary.totalTaka,
+          }),
+        });
+        if (res.ok) {
+          const validated = (await res.json()) as {
+            coinsAwarded: number;
+            xpAwarded: number;
+          };
+          coinsAwarded = validated.coinsAwarded;
+          xpAwarded = validated.xpAwarded;
+        }
+      } catch {
+        // Offline fallback keeps bounded fare calculation
+      }
+
+      const nextXp = curProfile.xp + xpAwarded;
+      const updatedProfile: UserProfile = {
+        ...curProfile,
+        coins: curProfile.coins + coinsAwarded,
+        xp: nextXp,
+        level: computeLevelState(nextXp).level,
+        totalRaces: curProfile.totalRaces + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      setProfile(updatedProfile);
+
+      const newHistoryRow: RaceResultEntry = {
+        raceId: tripId,
+        uid: updatedProfile.uid,
+        username: updatedProfile.username,
+        vehicleId: summary.vehicleId,
+        trackId: activeRaceRef.current.trackId,
+        mode: 'taxi',
+        position: 1,
+        finishTimeMs: Math.max(1000, Math.round(summary.tripTimeMs)),
+        bestLapMs: 0,
+        checkpoints: 1,
+        xpAwarded,
+        coinsAwarded,
+        createdAt: new Date().toISOString(),
+      };
+      setRaceHistory((prev) => [newHistoryRow, ...prev].slice(0, 15));
+
+      const fbUser = firebaseUserRef.current;
+      if (fbUser?.emailVerified) {
+        try {
+          await recordRaceResultFirestore({
+            raceId: tripId,
+            roomId: 'dhaka_taxi',
+            uid: fbUser.uid,
+            username: updatedProfile.username,
+            vehicleId: summary.vehicleId,
+            trackId: activeRaceRef.current.trackId,
+            mode: 'taxi',
+            playerCount: 1,
+            position: 1,
+            finishTimeMs: Math.max(1000, Math.round(summary.tripTimeMs || 10000)),
+            bestLapMs: 0,
+            checkpoints: 1,
+            xpAwarded,
+            coinsAwarded,
+            updatedProfile,
+          });
+        } catch {
+          // Non-fatal offline/quota fallback
+        }
+      }
+
+      showToast(
+        `Fare Collected: +৳ ${coinsAwarded.toLocaleString()} · Wallet: ৳ ${updatedProfile.coins.toLocaleString()}`,
+      );
+    },
+    [getApiAuthHeaders, showToast],
+  );
+
+  const handleTaxiTripCompleteRef = useRef(handleTaxiTripComplete);
+  handleTaxiTripCompleteRef.current = handleTaxiTripComplete;
+
+  const saveCurrentMetroWorld = useCallback(() => {
+    const snap = engineRef.current?.exportSaveSnapshot();
+    if (!snap) return;
+    setMetroSave(snap);
+    try {
+      localStorage.setItem(STORAGE_METRO_SAVE_KEY, JSON.stringify(snap));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const handleOpenWorldTaxiTripComplete = useCallback(
+    async (evt: TaxiLifeCompletionEvent) => {
+      const curProfile = profileRef.current;
+      let coinsAwarded = Math.min(4800, evt.fareEarned + evt.tipEarned);
+      let xpAwarded = Math.min(800, evt.xpEarned);
+
+      try {
+        const headers = await getApiAuthHeaders();
+        const apiBase = (import.meta.env.VITE_API_BASE_URL as string) || '';
+        const res = await fetch(`${apiBase}/v1/taxi/complete`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': evt.tripId,
+            ...headers,
+          },
+          body: JSON.stringify({
+            tripId: evt.tripId,
+            vehicleId: evt.vehicleId,
+            distanceMeters: Math.max(50, Math.round(evt.distanceMeters)),
+            rating: evt.rating,
+            pickupName: evt.pickupName,
+            destinationName: evt.destinationName,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            coinsAwarded: number;
+            xpAwarded: number;
+          };
+          coinsAwarded = data.coinsAwarded;
+          xpAwarded = data.xpAwarded;
+        }
+      } catch {
+        // Offline fallback preserves bounded payout
+      }
+
+      const nextXp = curProfile.xp + xpAwarded;
+      const updatedProfile: UserProfile = {
+        ...curProfile,
+        coins: curProfile.coins + coinsAwarded,
+        xp: nextXp,
+        level: computeLevelState(nextXp).level,
+        totalRaces: curProfile.totalRaces + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      setProfile(updatedProfile);
+      saveCurrentMetroWorld();
+
+      const fbUser = firebaseUserRef.current;
+      if (fbUser?.emailVerified) {
+        void syncBoundedProgressionFirestore(fbUser.uid, updatedProfile);
+      }
+
+      showToast(
+        `Trip Completed (${evt.rating.toFixed(1)}★): +৳ ${coinsAwarded.toLocaleString()} · +${xpAwarded} XP`,
+      );
+    },
+    [getApiAuthHeaders, saveCurrentMetroWorld, showToast],
+  );
+
+  const handleOpenWorldTaxiRef = useRef(handleOpenWorldTaxiTripComplete);
+  handleOpenWorldTaxiRef.current = handleOpenWorldTaxiTripComplete;
+
+  // Periodic local auto-save during Open-World Life sessions
+  useEffect(() => {
+    if (
+      screen !== 'racing' ||
+      (activeRaceConfig.mode !== 'open_world' && activeRaceConfig.mode !== 'police_chase')
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      saveCurrentMetroWorld();
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [activeRaceConfig.mode, saveCurrentMetroWorld, screen]);
+
   // Mount Three.js + Rapier engine once
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -651,6 +921,17 @@ export default function App() {
           setTelemetry((prev) => {
             const nextPaused = prev.status !== 'paused';
             engine.setPaused(nextPaused);
+            if (nextPaused) {
+              const snap = engine.exportSaveSnapshot();
+              if (snap) {
+                setMetroSave(snap);
+                try {
+                  localStorage.setItem(STORAGE_METRO_SAVE_KEY, JSON.stringify(snap));
+                } catch {
+                  // ignore quota errors
+                }
+              }
+            }
             return { ...prev, status: nextPaused ? 'paused' : 'racing' };
           });
         },
@@ -667,8 +948,16 @@ export default function App() {
         },
         onOpenWorldDiscovery: (loc, bonus) => {
           setProfile((prev) => ({ ...prev, coins: prev.coins + bonus }));
-          showToast(`Discovered ${loc.name}! +${bonus} CR`);
+          showToast(`Discovered ${loc.name}! +৳ ${bonus}`);
         },
+        onTaxiTripComplete: (summary) => {
+          void handleTaxiTripCompleteRef.current(summary);
+        },
+        onOpenWorldTaxiTripComplete: (evt) => {
+          void handleOpenWorldTaxiRef.current(evt);
+        },
+        onLifeInteractionToast: (msg) => showToast(msg),
+        onPhoneToggle: () => setPhoneOpen((prev) => !prev),
       },
       settings.graphicsPreset,
     );
@@ -677,6 +966,11 @@ export default function App() {
     engine.setSteeringSensitivity(settings.steeringSensitivity);
     engine.setTiltSteeringEnabled(settings.tiltSteering);
     engine.setCameraMode(settings.cameraMode);
+    engine.setNavigationSettings({
+      routeMode: settings.routePreference ?? 'fastest',
+      voiceEnabled: settings.voiceGuidanceEnabled ?? true,
+      voiceVolume: settings.voiceGuidanceVolume ?? 0.8,
+    });
     engineRef.current = engine;
 
     return () => {
@@ -725,6 +1019,17 @@ export default function App() {
         if (patch.cameraMode) {
           engine.setCameraMode(patch.cameraMode);
           setCameraMode(patch.cameraMode);
+        }
+        if (
+          patch.routePreference !== undefined ||
+          patch.voiceGuidanceEnabled !== undefined ||
+          patch.voiceGuidanceVolume !== undefined
+        ) {
+          engine.setNavigationSettings({
+            routeMode: next.routePreference ?? 'fastest',
+            voiceEnabled: next.voiceGuidanceEnabled ?? true,
+            voiceVolume: next.voiceGuidanceVolume ?? 0.8,
+          });
         }
       }
       return next;
@@ -793,7 +1098,7 @@ export default function App() {
     [ghostsByTrack, selectedVehicleRecord, settings.tiltSteering],
   );
 
-  // Instant Seamless 4-City Open World Free Roam / Police Chase Launch
+  // Instant Seamless 4-City Open World Free Roam / Life Simulator / Police Chase Launch
   const launchOpenWorld = useCallback(
     (params?: {
       startCityId?: OpenWorldCityId;
@@ -801,6 +1106,9 @@ export default function App() {
       autoTimeCycle?: boolean;
       mode?: RaceMode;
       initialWantedLevel?: number;
+      startOnFoot?: boolean;
+      restoredSave?: SaveGameSnapshot | null;
+      resetSave?: boolean;
     }) => {
       const engine = engineRef.current;
       if (!engine) return;
@@ -809,13 +1117,23 @@ export default function App() {
       }
       const carRecord =
         garageRef.current.find((v) => v.selected) ?? garageRef.current[0];
-      const weather = params?.weather ?? openWorldWeather;
+      const weather = params?.restoredSave?.weather ?? params?.weather ?? openWorldWeather;
       const autoCycle = params?.autoTimeCycle ?? openWorldAutoTime;
-      const startCityId = params?.startCityId ?? 'metro_city';
+      const startCityId =
+        params?.restoredSave?.activeCityId ?? params?.startCityId ?? 'metro_city';
       const worldMode: RaceMode = params?.mode ?? 'open_world';
       setOpenWorldWeather(weather);
       setOpenWorldAutoTime(autoCycle);
       setShowInGameWorldMap(false);
+      setPhoneOpen(false);
+      if (params?.resetSave) {
+        setMetroSave(null);
+        try {
+          localStorage.removeItem(STORAGE_METRO_SAVE_KEY);
+        } catch {
+          // ignore
+        }
+      }
       setActiveRaceConfig({
         mode: worldMode,
         trackId: 'city_night',
@@ -826,7 +1144,7 @@ export default function App() {
 
       const saved: LastSavedSession = {
         kind: 'open_world',
-        label: worldMode === 'police_chase' ? 'Police Pursuit' : '4-City Open World',
+        label: worldMode === 'police_chase' ? 'Police Pursuit' : 'Metro City Life & Taxi',
         openWorldCityId: startCityId,
         openWorldWeather: weather,
       };
@@ -848,10 +1166,24 @@ export default function App() {
         autoTimeCycle: autoCycle,
         mode: worldMode,
         initialWantedLevel: params?.initialWantedLevel,
+        startOnFoot: params?.startOnFoot,
+        restoredSave: params?.resetSave ? null : params?.restoredSave,
+      });
+      engine.setNavigationSettings({
+        routeMode: settings.routePreference ?? 'fastest',
+        voiceEnabled: settings.voiceGuidanceEnabled ?? true,
+        voiceVolume: settings.voiceGuidanceVolume ?? 0.8,
       });
       setScreen('racing');
     },
-    [openWorldAutoTime, openWorldWeather, settings.tiltSteering],
+    [
+      openWorldAutoTime,
+      openWorldWeather,
+      settings.routePreference,
+      settings.tiltSteering,
+      settings.voiceGuidanceEnabled,
+      settings.voiceGuidanceVolume,
+    ],
   );
 
   // Initialize / Connect Multiplayer Socket.IO client when entering Multiplayer screen
@@ -1463,36 +1795,21 @@ export default function App() {
         </div>
       )}
 
-      {/* MAIN MENU OVERLAY (Over Live 3D Sports Car Showcase) */}
+      {/* MAIN MENU OVERLAY (Over Live 3D Dhaka City Taxi Showcase) */}
       {screen === 'menu' && (
         <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:p-6">
           {/* Top Bar: Brand Identity + Live Driver Status */}
           <div className="pointer-events-auto flex flex-wrap items-start justify-between gap-2.5 sm:gap-4">
-            <div className="flex items-center gap-2.5 rounded-2xl border border-cyan-500/25 bg-[#080c15]/92 px-3.5 py-2 shadow-2xl backdrop-blur-md sm:gap-3.5 sm:px-5 sm:py-3">
-              <svg
-                width="34"
-                height="34"
-                viewBox="0 0 40 40"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                aria-hidden="true"
-                className="h-7 w-7 shrink-0 sm:h-[38px] sm:w-[38px]"
-              >
-                <path d="M4 28L12 10H36L28 28H4Z" fill="#06B6D4" />
-                <path d="M11 23L16 14H29L24 23H11Z" fill="#070A12" />
-                <path
-                  d="M17 20H28"
-                  stroke="#F97316"
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                />
-              </svg>
+            <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-500/35 bg-[#080c15]/95 px-3.5 py-2 shadow-2xl sm:gap-3.5 sm:px-5 sm:py-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400 font-display text-xs font-black tracking-tight text-slate-950 sm:h-10 sm:w-10">
+                TAXI
+              </div>
               <div>
-                <div className="font-display text-lg font-bold tracking-[0.14em] text-white sm:text-3xl sm:tracking-[0.16em]">
-                  STREET <span className="text-cyan-400">RACING</span>
+                <div className="font-display text-lg font-bold tracking-[0.1em] text-white sm:text-3xl sm:tracking-[0.12em]">
+                  JAHID <span className="text-amber-400">CAR</span>
                 </div>
-                <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-orange-400 sm:text-[10px] sm:tracking-[0.26em]">
-                  Apex Open World · Season 01
+                <div className="text-[9px] font-semibold uppercase tracking-[0.18em] text-emerald-400 sm:text-[10px] sm:tracking-[0.22em]">
+                  Dhaka City Taxi · Pick Up &amp; Earn ৳
                 </div>
               </div>
             </div>
@@ -1502,19 +1819,19 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setScreen('profile')}
-                className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#080c15]/92 px-3 py-2 text-left backdrop-blur-md hover:border-cyan-500/60 sm:gap-3 sm:px-4 sm:py-2.5"
+                className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#080c15]/95 px-3 py-2 text-left hover:border-emerald-500/60 sm:gap-3 sm:px-4 sm:py-2.5"
               >
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/20 text-cyan-400 sm:h-9 sm:w-9">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 sm:h-9 sm:w-9">
                   <UserIcon className="h-4 w-4" />
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-bold text-white sm:gap-2">
                     <span className="max-w-[90px] truncate sm:max-w-none">{profile.username}</span>
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-cyan-300">
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-emerald-300">
                       LV.{levelState.level}
                     </span>
                     {profile.vipPass && (
-                      <span className="rounded bg-orange-500/25 px-1.5 py-0.5 text-[9px] font-bold uppercase text-orange-300">
+                      <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
                         VIP
                       </span>
                     )}
@@ -1522,11 +1839,11 @@ export default function App() {
                   <div className="mt-1 flex items-center gap-2">
                     <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-800 sm:w-20">
                       <div
-                        className="h-full bg-gradient-to-r from-cyan-500 to-orange-500"
+                        className="h-full bg-gradient-to-r from-emerald-400 to-amber-400"
                         style={{ width: `${levelState.progressPercent}%` }}
                       />
                     </div>
-                    <span className="font-mono-num text-[10px] text-slate-400">
+                    <span className="font-mono-num tabular-nums text-[10px] text-slate-400">
                       {profile.xp.toLocaleString()} XP
                     </span>
                   </div>
@@ -1535,26 +1852,26 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setScreen('store')}
-                className="rounded-xl border border-orange-500/35 bg-[#080c15]/92 px-3 py-1.5 text-left backdrop-blur-md hover:border-orange-400 sm:px-4 sm:py-2"
+                onClick={() => setScreen('garage')}
+                className="rounded-xl border border-emerald-500/45 bg-[#080c15]/95 px-3 py-1.5 text-left hover:border-emerald-400 sm:px-4 sm:py-2"
               >
-                <div className="text-[9px] font-bold uppercase tracking-widest text-orange-300">
-                  Credits · Store
+                <div className="text-[9px] font-bold uppercase tracking-widest text-emerald-300">
+                  Taxi Wallet · Upgrade
                 </div>
-                <div className="font-mono-num text-sm font-bold text-orange-400 sm:text-base">
-                  {profile.coins.toLocaleString()} CR
+                <div className="font-mono-num tabular-nums text-sm font-bold text-amber-400 sm:text-base">
+                  ৳ {profile.coins.toLocaleString()}
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => setScreen('garage')}
-                className="hidden items-center gap-2.5 rounded-xl border border-white/15 bg-[#080c15]/92 px-4 py-2 text-left backdrop-blur-md hover:border-cyan-500/60 md:flex"
+                className="hidden items-center gap-2.5 rounded-xl border border-white/15 bg-[#080c15]/95 px-4 py-2 text-left hover:border-emerald-500/60 md:flex"
               >
-                <Car className="h-4 w-4 text-cyan-400" />
+                <Car className="h-4 w-4 text-amber-400" />
                 <div>
                   <div className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
-                    Active Ride
+                    Active Taxi
                   </div>
                   <div className="text-xs font-bold text-white">
                     {selectedCatalogCar.manufacturer === selectedCatalogCar.model
@@ -1567,7 +1884,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setScreen('settings')}
-                className="rounded-xl border border-white/15 bg-[#080c15]/92 p-2.5 text-slate-300 backdrop-blur-md hover:border-cyan-500/60 hover:text-white sm:p-3"
+                className="rounded-xl border border-white/15 bg-[#080c15]/95 p-2.5 text-slate-300 hover:border-emerald-500/60 hover:text-white sm:p-3"
                 title="Settings & Controls"
               >
                 <Settings className="h-4 w-4" />
@@ -1575,33 +1892,124 @@ export default function App() {
             </div>
           </div>
 
-          {/* Center-Right Featured Sponsored Event Card (Unobstructed 3D Centerpiece) */}
+          {/* Center-Right Taxi Upgrade & Fare Multiplier Card */}
           <div className="pointer-events-auto my-auto hidden flex-col items-end justify-center sm:flex">
             <button
               type="button"
-              onClick={() => setScreen('events')}
-              className="max-w-xs rounded-2xl border border-orange-500/40 bg-[#080c15]/92 p-4 text-left shadow-2xl backdrop-blur-md transition hover:border-orange-400"
+              onClick={() => setScreen('garage')}
+              className="max-w-xs rounded-2xl border border-emerald-500/40 bg-[#080c15]/95 p-4 text-left shadow-2xl transition hover:border-emerald-400"
             >
-              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-orange-400">
-                <span>Sponsored Event · Live</span>
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                <span>Dhaka Taxi Upgrades</span>
                 <ChevronRight className="h-3.5 w-3.5" />
               </div>
               <div className="mt-1 font-display text-lg font-bold text-white">
-                {DEFAULT_GAME_CONFIG.currentEventTitle}
+                Fare Multiplier ×{computeTaxiFareMultiplier(selectedVehicleRecord.upgrades, selectedCatalogCar).toFixed(2)}
               </div>
               <div className="mt-1 text-xs text-slate-300">
-                {DEFAULT_GAME_CONFIG.currentEventBonusMultiplier}x Credits & XP ·{' '}
-                {TRACK_CATALOG.find(
-                  (t) => t.trackId === DEFAULT_GAME_CONFIG.currentEventTrackId,
-                )?.name}
+                Earn ৳ picking up passengers in Dhaka, then upgrade Engine, Turbo &amp; Suspension in Garage.
               </div>
             </button>
           </div>
 
           {/* Bottom Command Deck */}
-          <div className="pointer-events-auto flex max-h-[42dvh] flex-col gap-2 overflow-y-auto carbon-scroll rounded-2xl border border-cyan-500/20 bg-[#080c15]/94 p-2.5 shadow-2xl backdrop-blur-md sm:max-h-none sm:gap-2.5 sm:overflow-visible sm:p-3.5">
+          <div className="pointer-events-auto flex max-h-[42dvh] flex-col gap-2 overflow-y-auto carbon-scroll rounded-2xl border border-emerald-500/25 bg-[#080c15]/95 p-2.5 shadow-2xl sm:max-h-none sm:gap-2.5 sm:overflow-visible sm:p-3.5">
             <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-2.5">
               {/* Primary Action Row */}
+              <div className="flex items-center gap-2 overflow-x-auto carbon-scroll-x pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    launchOpenWorld({
+                      startCityId: 'metro_city',
+                      restoredSave: metroSave,
+                      startOnFoot: true,
+                    })
+                  }
+                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 font-display text-sm font-bold uppercase tracking-wider text-slate-950 shadow-lg hover:from-cyan-300 hover:to-emerald-300 whitespace-nowrap"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  {metroSave ? 'Continue Metro City' : 'Play Metro City · Life & Taxi'}
+                </button>
+
+                {metroSave && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      launchOpenWorld({
+                        startCityId: 'metro_city',
+                        startOnFoot: true,
+                        resetSave: true,
+                      })
+                    }
+                    className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-3.5 py-3 text-xs font-bold uppercase tracking-wider text-slate-200 hover:border-cyan-400 whitespace-nowrap"
+                    title="Start fresh in Metro City"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-cyan-400" />
+                    New Game
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void launchRace({
+                      mode: 'taxi',
+                      trackId: 'city_night',
+                      aiDifficulty: 'normal',
+                      opponents: 0,
+                      laps: 1,
+                      dhakaZoneId: 'banani',
+                      dhakaWeather: 'daylight_wet',
+                    })
+                  }
+                  className="flex items-center gap-2 rounded-xl border border-emerald-400/55 bg-emerald-500/20 px-4 py-3 font-display text-xs font-bold uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/30 whitespace-nowrap"
+                >
+                  <Compass className="h-4 w-4 text-emerald-400" />
+                  Dhaka City Taxi
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDhakaMapInitialView('racing_map');
+                    setScreen('dhaka_map');
+                  }}
+                  className="flex items-center gap-2 rounded-xl border border-emerald-400/45 bg-emerald-950/40 px-4 py-3 text-xs font-bold uppercase tracking-wider text-white hover:border-emerald-400 whitespace-nowrap"
+                >
+                  <MapPin className="h-4 w-4 text-emerald-400" />
+                  Dhaka Map
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setScreen('garage')}
+                  className="flex items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-3 text-xs font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-500/25 whitespace-nowrap"
+                >
+                  <Wrench className="h-4 w-4 text-amber-400" />
+                  Upgrade Car ({garage.length}/{VEHICLE_CATALOG.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setScreen('open_world_map')}
+                  className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-xs font-bold uppercase tracking-wider text-white hover:border-cyan-500/60 whitespace-nowrap"
+                >
+                  <Globe className="h-4 w-4 text-cyan-400" />
+                  World Map
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setScreen('store')}
+                  className="flex items-center gap-2 rounded-xl border border-orange-500/40 bg-orange-500/15 px-4 py-3 text-xs font-bold uppercase tracking-wider text-orange-300 hover:bg-orange-500/25 whitespace-nowrap"
+                >
+                  <ShoppingBag className="h-4 w-4 text-orange-400" />
+                  Store &amp; Bonus
+                </button>
+              </div>
+
+              {/* Secondary Mode & Paddock Row */}
               <div className="flex items-center gap-2 overflow-x-auto carbon-scroll-x pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
                 {lastSession && (
                   <button
@@ -1616,88 +2024,20 @@ export default function App() {
                         void launchRace(lastSession.raceConfig);
                       }
                     }}
-                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-3 font-display text-xs font-bold uppercase tracking-wider text-slate-950 shadow-lg hover:from-orange-400 hover:to-amber-400 whitespace-nowrap"
+                    className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-amber-200 hover:bg-amber-500/20 whitespace-nowrap"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
-                    Continue · {lastSession.label}
+                    Resume · {lastSession.label}
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    void launchRace({
-                      mode: 'street_race',
-                      trackId: DEFAULT_GAME_CONFIG.currentEventTrackId,
-                      aiDifficulty: 'normal',
-                      opponents: 4,
-                      laps: 2,
-                    })
-                  }
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-600 px-6 py-3 font-display text-sm font-bold uppercase tracking-wider text-slate-950 shadow-lg hover:from-cyan-400 hover:to-sky-500 whitespace-nowrap"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  Play Race
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => launchOpenWorld({ startCityId: 'metro_city' })}
-                  className="flex items-center gap-2 rounded-xl border border-cyan-500/45 bg-cyan-500/15 px-4 py-3 font-display text-xs font-bold uppercase tracking-wider text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
-                >
-                  <Compass className="h-4 w-4 text-cyan-400" />
-                  Open World
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setScreen('open_world_map')}
-                  className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-xs font-bold uppercase tracking-wider text-white hover:border-cyan-500/60 whitespace-nowrap"
-                >
-                  <Globe className="h-4 w-4 text-cyan-400" />
-                  World Map
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDhakaMapInitialView('racing_map');
-                    setScreen('dhaka_map');
-                  }}
-                  className="flex items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/35 px-4 py-3 text-xs font-bold uppercase tracking-wider text-white hover:border-emerald-400 whitespace-nowrap"
-                >
-                  <MapPin className="h-4 w-4 text-emerald-400" />
-                  Dhaka Real View
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setScreen('garage')}
-                  className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-xs font-bold uppercase tracking-wider text-white hover:border-cyan-500/60 whitespace-nowrap"
-                >
-                  <Wrench className="h-4 w-4 text-orange-400" />
-                  Garage ({garage.length}/{VEHICLE_CATALOG.length})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setScreen('store')}
-                  className="flex items-center gap-2 rounded-xl border border-orange-500/40 bg-orange-500/15 px-4 py-3 text-xs font-bold uppercase tracking-wider text-orange-300 hover:bg-orange-500/25 whitespace-nowrap"
-                >
-                  <ShoppingBag className="h-4 w-4 text-orange-400" />
-                  Store & VIP
-                </button>
-              </div>
-
-              {/* Secondary Mode & Paddock Row */}
-              <div className="flex items-center gap-2 overflow-x-auto carbon-scroll-x pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
                 <button
                   type="button"
                   onClick={() => setScreen('single_player')}
                   className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:border-cyan-500/60 whitespace-nowrap"
                 >
                   <Flag className="h-3.5 w-3.5 text-cyan-400" />
-                  Modes & Police
+                  More Modes
                 </button>
 
                 <button
@@ -1724,7 +2064,7 @@ export default function App() {
                   className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:border-cyan-500/60 whitespace-nowrap"
                 >
                   <Gift className="h-3.5 w-3.5 text-orange-400" />
-                  Events & Missions
+                  Daily Bonus
                 </button>
 
                 <button
@@ -1859,6 +2199,15 @@ export default function App() {
           playerHeading={telemetry.playerHeading}
           activeWaypointId={
             telemetry.openWorld?.activeWaypointId ?? openWorldWaypointId
+          }
+          activeBooking={telemetry.openWorld?.life?.activeBooking ?? null}
+          navigation={telemetry.openWorld?.life?.navigation ?? null}
+          navigationRoutePoints={
+            telemetry.openWorld?.life?.navigationRoutePoints ?? []
+          }
+          routeMode={settings.routePreference ?? 'fastest'}
+          onChangeRouteMode={(mode) =>
+            handleUpdateSettings({ routePreference: mode })
           }
           weather={telemetry.openWorld?.weather ?? openWorldWeather}
           autoTimeCycle={telemetry.openWorld?.autoTimeCycle ?? openWorldAutoTime}
@@ -2100,84 +2449,138 @@ export default function App() {
         </div>
       )}
 
-      {/* ACTIVE RACING HUD */}
+      {/* ACTIVE RACING / METRO LIFE HUD */}
       {screen === 'racing' && (
-        <RacingHud
-          telemetry={telemetry}
-          trackId={activeRaceConfig.trackId}
-          dhakaZoneId={activeRaceConfig.dhakaZoneId}
-          cameraMode={cameraMode}
-          showTouchControls={settings.showTouchControls}
-          tiltSteering={settings.tiltSteering}
-          controlScheme={settings.controlScheme}
-          onPause={() => {
-            const nextPaused = telemetry.status !== 'paused';
-            engineRef.current?.setPaused(nextPaused);
-          }}
-          onCycleCamera={() => {
-            const next = engineRef.current?.cycleCameraMode();
-            if (next) setCameraMode(next);
-          }}
-          onSetCameraMode={(mode) => {
-            engineRef.current?.setCameraMode(mode);
-            setCameraMode(mode);
-          }}
-          onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
-          onToggleTouchControls={() =>
-            handleUpdateSettings({ showTouchControls: !settings.showTouchControls })
-          }
-          onToggleTiltSteering={() => {
-            const nextVal = !settings.tiltSteering;
-            handleUpdateSettings({ tiltSteering: nextVal });
-            showToast(nextVal ? 'Tilt Steering Enabled' : 'Tilt Steering Disabled');
-          }}
-          onCalibrateTilt={() => {
-            engineRef.current?.calibrateTiltZero();
-            showToast('Tilt Steering Centered');
-          }}
-          onRestart={() =>
-            activeRaceConfig.mode === 'open_world' || activeRaceConfig.mode === 'police_chase'
-              ? launchOpenWorld({
-                  mode: activeRaceConfig.mode,
-                  initialWantedLevel: activeRaceConfig.mode === 'police_chase' ? 2 : 0,
-                })
-              : void launchRace(activeRaceConfig)
-          }
-          onExitToMenu={() => {
-            setShowInGameWorldMap(false);
-            if (mpRoomRef.current) {
-              mpClientRef.current?.leaveRoom();
-              setMpRoom(null);
+        <>
+          <RacingHud
+            telemetry={telemetry}
+            trackId={activeRaceConfig.trackId}
+            dhakaZoneId={activeRaceConfig.dhakaZoneId}
+            walletCoins={profile.coins}
+            phoneOpen={phoneOpen}
+            cameraMode={cameraMode}
+            showTouchControls={settings.showTouchControls}
+            tiltSteering={settings.tiltSteering}
+            controlScheme={settings.controlScheme}
+            minimapMode={settings.minimapMode ?? 'rotating'}
+            minimapSize={settings.minimapSize ?? 'medium'}
+            onToggleMinimapMode={() =>
+              handleUpdateSettings({
+                minimapMode:
+                  settings.minimapMode === 'north_up' ? 'rotating' : 'north_up',
+              })
             }
-            setScreen('menu');
-          }}
-          onOpenWorldMap={() => {
-            engineRef.current?.setPaused(true);
-            setShowInGameWorldMap(true);
-          }}
-          onCycleWeather={() => {
-            const next = engineRef.current?.cycleOpenWorldWeather();
-            if (next) {
-              setOpenWorldWeather(next);
-              showToast(`Weather: ${next.toUpperCase()}`);
+            onConfirmPickup={() => engineRef.current?.confirmTaxiPickup()}
+            onConfirmDropoff={() => engineRef.current?.confirmTaxiDropoff()}
+            onPause={() => {
+              const nextPaused = telemetry.status !== 'paused';
+              if (nextPaused) saveCurrentMetroWorld();
+              engineRef.current?.setPaused(nextPaused);
+            }}
+            onCycleCamera={() => {
+              const next = engineRef.current?.cycleCameraMode();
+              if (next) setCameraMode(next);
+            }}
+            onSetCameraMode={(mode) => {
+              engineRef.current?.setCameraMode(mode);
+              setCameraMode(mode);
+            }}
+            onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
+            onToggleTouchControls={() =>
+              handleUpdateSettings({ showTouchControls: !settings.showTouchControls })
             }
-          }}
-          onTogglePolice={() => engineRef.current?.togglePolicePursuit()}
-          onRepairAtStation={() => {
-            engineRef.current?.repairOpenWorldVehicle();
-            showToast('Vehicle repaired & Nitro refilled!');
-          }}
-          onLaunchActivityRace={(trackId) =>
-            void launchRace({
-              mode: 'street_race',
-              trackId,
-              aiDifficulty: 'normal',
-              opponents: 4,
-              laps: 3,
-            })
-          }
-          onTouchInput={(patch) => engineRef.current?.setTouchControls(patch)}
-        />
+            onToggleTiltSteering={() => {
+              const nextVal = !settings.tiltSteering;
+              handleUpdateSettings({ tiltSteering: nextVal });
+              showToast(nextVal ? 'Tilt Steering Enabled' : 'Tilt Steering Disabled');
+            }}
+            onCalibrateTilt={() => {
+              engineRef.current?.calibrateTiltZero();
+              showToast('Tilt Steering Centered');
+            }}
+            onRestart={() =>
+              activeRaceConfig.mode === 'open_world' || activeRaceConfig.mode === 'police_chase'
+                ? launchOpenWorld({
+                    mode: activeRaceConfig.mode,
+                    initialWantedLevel: activeRaceConfig.mode === 'police_chase' ? 2 : 0,
+                    startOnFoot: true,
+                    resetSave: true,
+                  })
+                : void launchRace(activeRaceConfig)
+            }
+            onExitToMenu={() => {
+              saveCurrentMetroWorld();
+              setShowInGameWorldMap(false);
+              setPhoneOpen(false);
+              if (mpRoomRef.current) {
+                mpClientRef.current?.leaveRoom();
+                setMpRoom(null);
+              }
+              setScreen('menu');
+            }}
+            onOpenWorldMap={() => {
+              engineRef.current?.setPaused(true);
+              setShowInGameWorldMap(true);
+            }}
+            onCycleWeather={() => {
+              const next = engineRef.current?.cycleOpenWorldWeather();
+              if (next) {
+                setOpenWorldWeather(next);
+                showToast(`Weather: ${next.toUpperCase()}`);
+              }
+            }}
+            onTogglePolice={() => engineRef.current?.togglePolicePursuit()}
+            onRepairAtStation={() => {
+              engineRef.current?.repairOpenWorldVehicle();
+              showToast('Vehicle repaired & Refueled!');
+            }}
+            onLaunchActivityRace={(trackId) =>
+              void launchRace({
+                mode: 'street_race',
+                trackId,
+                aiDifficulty: 'normal',
+                opponents: 4,
+                laps: 3,
+              })
+            }
+            onOpenGarage={() => {
+              saveCurrentMetroWorld();
+              setShowInGameWorldMap(false);
+              setPhoneOpen(false);
+              setPreviewVehicleId(selectedVehicleRecord.vehicleId);
+              setScreen('garage');
+            }}
+            onTogglePhone={() => setPhoneOpen((p) => !p)}
+            onToggleEnterExitVehicle={() => engineRef.current?.toggleEnterExitVehicle()}
+            onInteractWorld={() => engineRef.current?.interactWithWorld()}
+            onCharacterTouchInput={(patch) => engineRef.current?.setCharacterTouchInput(patch)}
+            onTouchInput={(patch) => engineRef.current?.setTouchControls(patch)}
+          />
+
+          {phoneOpen && telemetry.openWorld?.life && (
+            <SmartphoneTaxiApp
+              life={telemetry.openWorld.life}
+              walletCoins={profile.coins}
+              driverLevel={levelState.level}
+              driverName={profile.username}
+              onClose={() => setPhoneOpen(false)}
+              onToggleOnline={(online) => engineRef.current?.setTaxiServiceOnline(online)}
+              onAcceptRequest={(tripId) => {
+                const ok = engineRef.current?.acceptTaxiBooking(tripId);
+                if (ok) {
+                  setPhoneOpen(false);
+                  showToast('Booking Accepted — Follow green GPS route to pickup!');
+                }
+              }}
+              onRejectRequest={(tripId) => engineRef.current?.rejectTaxiBooking(tripId)}
+              onCancelBooking={() => {
+                engineRef.current?.cancelTaxiBooking();
+                showToast('Active ride cancelled');
+              }}
+              onRequestNow={() => engineRef.current?.requestTaxiBookingNow()}
+            />
+          )}
+        </>
       )}
 
       {/* RACE FINISH MODAL */}

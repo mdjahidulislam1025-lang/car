@@ -6,6 +6,11 @@ import {
   TRACK_CATALOG,
 } from '@street-racing/game-config';
 import type { DhakaZoneId, RaceTelemetrySnapshot } from '@street-racing/shared-types';
+import {
+  TurnArrowIcon,
+  drawDestinationCanvasMarker,
+  drawPassengerCanvasMarker,
+} from './NavigationMarkers';
 
 interface CockpitOverlayProps {
   telemetry: RaceTelemetrySnapshot;
@@ -25,24 +30,50 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
     ? DHAKA_ZONES.find((z) => z.zoneId === dhakaZoneId)
     : undefined;
   const ow = telemetry.openWorld;
-  const destinationLabel = ow
-    ? ow.activeWaypointLabel ?? ow.currentCityName
-    : activeZone
-      ? activeZone.name
-      : track.name;
+  const life = ow?.life;
+  const nav = life?.navigation;
+  const activeBooking = life?.activeBooking ?? null;
+  const isDropoff =
+    activeBooking &&
+    (activeBooking.status === 'PASSENGER_ONBOARD' ||
+      activeBooking.status === 'DRIVING_TO_DESTINATION');
 
-  // Remaining distance to lap line / active open-world GPS waypoint
+  const destinationLabel = activeBooking
+    ? isDropoff
+      ? activeBooking.destinationName
+      : activeBooking.pickupName
+    : ow
+      ? ow.activeWaypointLabel ?? ow.currentCityName
+      : activeZone
+        ? activeZone.name
+        : track.name;
+
+  // Remaining distance to lap line / active open-world GPS waypoint / taxi booking
   const progress = Math.max(0, Math.min(1, telemetry.trackProgress ?? 0));
-  const remainingMeters = ow
-    ? ow.activeWaypointLabel
-      ? ow.waypointDistanceMeters
-      : 0
-    : Math.max(25, Math.round((1 - progress) * track.lengthMeters));
-  const distanceLabel = ow && !ow.activeWaypointLabel
-    ? ow.weather.toUpperCase()
-    : remainingMeters >= 1000
+  const remainingMeters = nav && nav.targetType !== 'none'
+    ? nav.distanceRemainingMeters
+    : activeBooking && life
+      ? life.routeDistanceRemainingM
+      : ow
+        ? ow.activeWaypointLabel
+          ? ow.waypointDistanceMeters
+          : 0
+        : Math.max(25, Math.round((1 - progress) * track.lengthMeters));
+  const distanceLabel = activeBooking || (nav && nav.targetType !== 'none')
+    ? remainingMeters >= 1000
       ? `${(remainingMeters / 1000).toFixed(1)} km`
-      : `${remainingMeters} m`;
+      : `${remainingMeters} m`
+    : ow && !ow.activeWaypointLabel
+      ? ow.weather.toUpperCase()
+      : remainingMeters >= 1000
+        ? `${(remainingMeters / 1000).toFixed(1)} km`
+        : `${remainingMeters} m`;
+  const etaStr =
+    nav && nav.targetType !== 'none'
+      ? nav.etaSeconds < 60
+        ? `${nav.etaSeconds}s`
+        : `${Math.ceil(nav.etaSeconds / 60)}m`
+      : null;
 
   // Steering wheel rotation: positive steerAngle = left turn -> counter-clockwise CSS deg
   const wheelDeg = Math.max(-52, Math.min(52, -(telemetry.steerAngle ?? 0) * 95));
@@ -135,6 +166,36 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
         ctx.stroke();
       }
 
+      // Draw road-graph shortest-path GPS polyline for active taxi booking or waypoint
+      const routePts = nav?.waypoints?.length ? nav.waypoints : life?.navigationRoutePoints ?? [];
+      if (routePts.length >= 2) {
+        ctx.beginPath();
+        routePts.forEach((pt, idx) => {
+          const [sx, sy] = projectPoint(pt.x, pt.z);
+          if (idx === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.strokeStyle = nav?.targetType === 'waypoint' ? '#38bdf8' : isDropoff ? '#f59e0b' : '#10b981';
+        ctx.lineWidth = 4.5;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+
+      if (activeBooking) {
+        const isPickupStage =
+          activeBooking.status === 'ACCEPTED' ||
+          activeBooking.status === 'DRIVING_TO_PICKUP' ||
+          activeBooking.status === 'ARRIVED_AT_PICKUP';
+        if (isPickupStage) {
+          const [gx, gy] = projectPoint(activeBooking.pickupX, activeBooking.pickupZ);
+          drawPassengerCanvasMarker(ctx, gx, gy, activeBooking.status === 'ARRIVED_AT_PICKUP');
+        } else {
+          const [gx, gy] = projectPoint(activeBooking.destinationX, activeBooking.destinationZ);
+          drawDestinationCanvasMarker(ctx, gx, gy, Boolean(nav?.canConfirmDropoff));
+        }
+      }
+
       // Draw activity location pins + active waypoint highlight
       for (const loc of OPEN_WORLD_LOCATIONS) {
         const [lx, ly] = projectPoint(loc.x, loc.z);
@@ -202,6 +263,10 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
     ctx.stroke();
     ctx.restore();
   }, [
+    activeBooking,
+    isDropoff,
+    life,
+    nav,
     ow,
     telemetry.playerHeading,
     telemetry.playerX,
@@ -269,20 +334,26 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
               <div className="flex w-[44%] flex-col justify-between border-r border-white/10 bg-[#0e1526] p-1.5 md:p-2">
                 <div>
                   <div className="flex items-center gap-1 text-white">
-                    <span className="font-display text-xs font-bold text-sky-400 md:text-sm">
-                      ↑
-                    </span>
-                    <span className="font-mono-num text-xs font-bold tracking-tight md:text-sm">
+                    <TurnArrowIcon
+                      type={nav?.nextTurnType ?? 'straight'}
+                      className="h-3.5 w-3.5 shrink-0 text-sky-400"
+                    />
+                    <span className="font-mono-num tabular-nums text-xs font-bold tracking-tight md:text-sm">
                       {distanceLabel}
                     </span>
+                    {etaStr && (
+                      <span className="font-mono-num text-[9px] text-cyan-300">
+                        · {etaStr}
+                      </span>
+                    )}
                   </div>
                   <div className="truncate text-[10px] font-semibold text-slate-200 md:text-[11px]">
-                    {destinationLabel}
+                    {nav?.nextTurnText || destinationLabel}
                   </div>
                 </div>
                 <div className="flex items-center justify-between text-[9px] font-medium text-slate-400">
                   <span className="truncate tabular-nums">
-                    {ow ? ow.currentCityName : `Lap ${telemetry.lap}/${telemetry.totalLaps}`}
+                    {nav?.currentRoadName ?? (ow ? ow.currentCityName : `Lap ${telemetry.lap}/${telemetry.totalLaps}`)}
                   </span>
                   <span className="font-mono-num tabular-nums text-sky-300">
                     {clockStr}
@@ -343,7 +414,7 @@ export const CockpitOverlay: React.FC<CockpitOverlayProps> = ({
                     />
                   </svg>
                   <span className="font-mono-num text-[7px] font-semibold text-slate-400">
-                    NOS {telemetry.nitro}%
+                    {life ? `FUEL ${life.fuelPct}%` : `NOS ${telemetry.nitro}%`}
                   </span>
                 </div>
 

@@ -8,6 +8,7 @@ export type VehicleCategory =
   | 'Racing Cars';
 
 export type VehicleBodyStyle =
+  | 'sedan'
   | 'sports'
   | 'muscle'
   | 'supercar'
@@ -27,6 +28,21 @@ export type SpoilerStyle = 'none' | 'street_lip' | 'gt_wing' | 'swan_neck';
 export type BodyKitStyle = 'stock' | 'street' | 'widebody' | 'gt_aero';
 export type WindowTintStyle = 'clear' | 'smoke' | 'dark_limo';
 export type VinylStyle = 'racing_stripes' | 'cyber_slash' | 'checkered' | 'clean';
+export type TaillightStyle =
+  | 'signature_led'
+  | 'smoked'
+  | 'clear_euro'
+  | 'sequential_amber'
+  | 'gt_ring';
+export type ExhaustStyle = 'dual' | 'quad' | 'titanium_burn' | 'center_gt';
+export type TireStyle = 'street_sport' | 'semi_slick' | 'whitewall_tour';
+export type ShowcaseAnglePreset =
+  | 'three_quarter'
+  | 'rear'
+  | 'front'
+  | 'side'
+  | 'interior';
+export type TurnSignalState = 'off' | 'left' | 'right' | 'hazard';
 
 export interface VehicleSpecifications {
   topSpeedKmh: number;
@@ -70,11 +86,15 @@ export interface VehiclePaintConfig {
   rimColor: string;
   rimStyle: RimStyle;
   spoilerStyle: SpoilerStyle;
-  finish: 'gloss' | 'metallic' | 'matte';
+  finish: 'gloss' | 'metallic' | 'matte' | 'pearl' | 'satin';
   bodyKit?: BodyKitStyle;
   neonColor?: string;
   windowTint?: WindowTintStyle;
   vinylStyle?: VinylStyle;
+  taillightStyle?: TaillightStyle;
+  exhaustStyle?: ExhaustStyle;
+  tireStyle?: TireStyle;
+  weatherWear?: number; // 0-100 subtle road dust/weathering
 }
 
 export interface OwnedVehicleRecord {
@@ -155,6 +175,7 @@ export interface DhakaMapPin {
 }
 
 export type RaceMode =
+  | 'taxi'
   | 'quick_race'
   | 'street_race'
   | 'circuit'
@@ -168,13 +189,60 @@ export type RaceMode =
   | 'multiplayer'
   | 'private_room';
 
+export interface DhakaTaxiStop {
+  stopId: string;
+  name: string;
+  bengaliName: string;
+  zoneId: DhakaZoneId;
+  sampleIndex: number;
+  side: -1 | 1;
+  baseFareTaka: number;
+}
+
+export interface TaxiTripSummary {
+  pickupStopName: string;
+  dropoffStopName: string;
+  fareTaka: number;
+  tipTaka: number;
+  totalTaka: number;
+  tripTimeMs: number;
+  vehicleId: string;
+}
+
+export interface TaxiTelemetryState {
+  phase: 'to_pickup' | 'on_trip' | 'trip_complete';
+  pickupStopName: string;
+  pickupBengaliName: string;
+  dropoffStopName: string;
+  dropoffBengaliName: string;
+  targetX: number;
+  targetZ: number;
+  distanceMeters: number;
+  headingDeltaRad: number;
+  currentFareTaka: number;
+  baseFareTaka: number;
+  tipTaka: number;
+  boardingProgress: number; // 0..1
+  tripsCompleted: number;
+  shiftEarningsTaka: number;
+  fareMultiplier: number;
+  lastTripSummary?: TaxiTripSummary | null;
+}
+
 export type OpenWorldCityId =
   | 'metro_city'
   | 'ocean_city'
   | 'mountain_city'
   | 'industrial_city';
 
-export type OpenWorldWeatherMode = 'clear' | 'sunset' | 'night' | 'rain' | 'fog';
+export type OpenWorldWeatherMode =
+  | 'clear'
+  | 'sunrise'
+  | 'cloudy'
+  | 'sunset'
+  | 'night'
+  | 'rain'
+  | 'fog';
 
 export type OpenWorldActivityType =
   | 'street_race'
@@ -201,6 +269,8 @@ export interface OpenWorldRoadSegment {
   roadWidth: number;
   kind: 'city_street' | 'highway' | 'bridge' | 'tunnel' | 'mountain_pass';
   zoneId: string;
+  speedLimitKmh?: number;
+  oneWay?: boolean;
 }
 
 export interface OpenWorldLocation {
@@ -214,6 +284,217 @@ export interface OpenWorldLocation {
   description: string;
   trackId?: string;
   accentColor: string;
+}
+
+export type ControlTargetMode = 'on_foot' | 'driving';
+
+export type CharacterMotionState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'entering'
+  | 'exiting';
+
+export interface CharacterState {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speedMs: number;
+  motionState: CharacterMotionState;
+  outfitColor: string;
+}
+
+export interface MetroTaxiStand {
+  standId: string;
+  name: string;
+  district: string;
+  x: number;
+  z: number;
+  curbX: number;
+  curbZ: number;
+  heading: number;
+  roadSegmentId: string;
+  baseFare: number;
+}
+
+export type TaxiBookingStatus =
+  | 'IDLE'
+  | 'REQUESTED'
+  | 'ACCEPTED'
+  | 'DRIVING_TO_PICKUP'
+  | 'ARRIVED_AT_PICKUP'
+  | 'PASSENGER_ONBOARD'
+  | 'DRIVING_TO_DESTINATION'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export interface TaxiBookingRequest {
+  tripId: string;
+  passengerName: string;
+  passengerRating: number;
+  pickupStandId: string;
+  pickupName: string;
+  destinationStandId: string;
+  destinationName: string;
+  pickupX: number;
+  pickupZ: number;
+  pickupCurbX: number;
+  pickupCurbZ: number;
+  destinationX: number;
+  destinationZ: number;
+  destinationCurbX: number;
+  destinationCurbZ: number;
+  routeDistanceMeters: number;
+  estimatedFare: number;
+  baseFare: number;
+  tipBonus: number;
+  etaSeconds: number;
+  createdAtMs: number;
+  expiresAtMs: number;
+  status: TaxiBookingStatus;
+  routeWaypoints: Vec3Tuple[];
+}
+
+export interface TaxiTripRecord {
+  tripId: string;
+  passengerName: string;
+  pickupName: string;
+  destinationName: string;
+  distanceMeters: number;
+  fareEarned: number;
+  tipEarned: number;
+  xpEarned: number;
+  rating: number;
+  completedAt: string;
+  vehicleId: string;
+  status: 'completed' | 'cancelled';
+}
+
+export type NavigationJobState =
+  | 'NO_ACTIVE_JOB'
+  | 'BOOKING_ACCEPTED'
+  | 'NAVIGATING_TO_PICKUP'
+  | 'ARRIVED_AT_PICKUP'
+  | 'PASSENGER_ONBOARD'
+  | 'NAVIGATING_TO_DESTINATION'
+  | 'ARRIVED_AT_DESTINATION'
+  | 'TRIP_COMPLETED'
+  | 'TRIP_CANCELLED';
+
+export type NavigationRouteMode = 'fastest' | 'shortest';
+export type MinimapOrientationMode = 'rotating' | 'north_up';
+export type MinimapSize = 'small' | 'medium' | 'large';
+
+export type TurnInstructionType =
+  | 'left'
+  | 'right'
+  | 'slight_left'
+  | 'slight_right'
+  | 'straight'
+  | 'exit'
+  | 'highway'
+  | 'bridge'
+  | 'tunnel'
+  | 'uturn'
+  | 'destination_ahead'
+  | 'arrived';
+
+export interface NavigationRouteNodeStep {
+  nodeId: number;
+  x: number;
+  y: number;
+  z: number;
+  segmentId: string;
+  roadName: string;
+  roadKind: OpenWorldRoadSegment['kind'];
+}
+
+export interface NavigationTelemetryState {
+  jobState: NavigationJobState;
+  routeMode: NavigationRouteMode;
+  targetType: 'none' | 'pickup' | 'destination' | 'waypoint';
+  targetLabel: string;
+  passengerName: string | null;
+  bookingId: string | null;
+  targetX: number | null;
+  targetZ: number | null;
+  pickupX: number | null;
+  pickupZ: number | null;
+  destinationX: number | null;
+  destinationZ: number | null;
+  waypoints: Vec3Tuple[];
+  distanceRemainingMeters: number;
+  etaSeconds: number;
+  nextTurnType: TurnInstructionType;
+  nextTurnDistanceMeters: number;
+  nextTurnText: string;
+  turnKey: string;
+  currentRoadName: string;
+  nextRoadName: string;
+  currentRouteSegmentIndex: number;
+  offRoute: boolean;
+  recalculating: boolean;
+  recalculationCount: number;
+  canConfirmPickup: boolean;
+  canConfirmDropoff: boolean;
+  pickupDistanceMeters: number;
+  dropoffDistanceMeters: number;
+}
+
+export interface LifeSimulatorHudState {
+  controlMode: ControlTargetMode;
+  character: CharacterState;
+  nearVehicle: boolean;
+  canExitVehicle: boolean;
+  vehicleX: number;
+  vehicleZ: number;
+  fuelPct: number;
+  fuelCapacityLiters: number;
+  vehicleHealthPct: number;
+  nearFuelStation: boolean;
+  nearGarage: boolean;
+  taxiServiceOnline: boolean;
+  activeBooking: TaxiBookingRequest | null;
+  availableRequests: TaxiBookingRequest[];
+  tripHistory: TaxiTripRecord[];
+  navigationRoutePoints: Vec3Tuple[];
+  nextTurnHint: string;
+  routeDistanceRemainingM: number;
+  passengerStatusText: string;
+  passengerBoardingPct: number;
+  passengerX: number | null;
+  passengerZ: number | null;
+  canConfirmPickup?: boolean;
+  canConfirmDropoff?: boolean;
+  navigation?: NavigationTelemetryState;
+}
+
+export interface SaveGameSnapshot {
+  version: 1;
+  savedAt: string;
+  controlMode: ControlTargetMode;
+  character: {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    outfitColor: string;
+  };
+  vehicle: {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    vehicleId: string;
+  };
+  fuelPct: number;
+  vehicleHealthPct: number;
+  activeCityId: OpenWorldCityId;
+  weather: OpenWorldWeatherMode;
+  taxiServiceOnline: boolean;
+  tripHistory: TaxiTripRecord[];
 }
 
 export interface OpenWorldHudState {
@@ -233,22 +514,29 @@ export interface OpenWorldHudState {
   driftScore: number;
   bestTrapSpeedKmh: number;
   nearbyLocation: OpenWorldLocation | null;
+  life?: LifeSimulatorHudState;
 }
 
 export type AIDifficulty = 'easy' | 'normal' | 'hard' | 'expert';
 
-export type GraphicsPreset = 'LOW' | 'MEDIUM' | 'HIGH';
+export type GraphicsPreset = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
 export type ControlScheme = 'standard' | 'left_handed';
-export type CameraViewMode = 'chase' | 'cockpit' | 'far' | 'hood' | 'bumper';
+export type CameraViewMode = 'chase' | 'cockpit' | 'rear' | 'far' | 'hood' | 'bumper';
 
 export interface GameSettings {
   graphicsPreset: GraphicsPreset;
+  autoQualityScaling?: boolean;
   controlScheme: ControlScheme;
   steeringSensitivity: number; // 0.5 - 2.0
   audioMuted: boolean;
   showTouchControls: boolean;
   tiltSteering: boolean;
   cameraMode: CameraViewMode;
+  minimapMode: MinimapOrientationMode;
+  minimapSize: MinimapSize;
+  voiceGuidanceEnabled: boolean;
+  voiceGuidanceVolume: number; // 0.0 - 1.0
+  routePreference: NavigationRouteMode;
 }
 
 export interface UserProfile {
@@ -365,7 +653,7 @@ export interface TransactionRecord {
   uid: string;
   type: 'credit' | 'debit';
   amount: number;
-  source: 'race_reward' | 'career_reward' | 'ad_reward' | 'daily_reward' | 'garage_purchase' | 'garage_upgrade';
+  source: 'race_reward' | 'career_reward' | 'ad_reward' | 'daily_reward' | 'garage_purchase' | 'garage_upgrade' | 'taxi_fare';
   referenceId: string;
   createdAt: string;
 }
@@ -499,6 +787,11 @@ export interface RaceTelemetrySnapshot {
   totalCheckpoints?: number;
   vehicleHealthPct?: number;
   headlightsOn?: boolean;
+  turnSignal?: TurnSignalState;
+  reversing?: boolean;
+  braking?: boolean;
+  autoQualityActive?: boolean;
+  effectiveGraphicsPreset?: GraphicsPreset;
   driftScore?: number;
   lightningActive?: boolean;
   steerAngle?: number;
@@ -507,6 +800,7 @@ export interface RaceTelemetrySnapshot {
   playerHeading?: number;
   trackProgress?: number;
   openWorld?: OpenWorldHudState;
+  taxi?: TaxiTelemetryState;
   racerDots: Array<{
     id: string;
     label: string;

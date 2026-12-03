@@ -78,7 +78,8 @@ service cloud.firestore {
       && data.paint.keys().hasAll(['bodyColor', 'caliperColor', 'rimColor', 'rimStyle', 'spoilerStyle', 'finish'])
       && data.paint.keys().hasOnly([
         'bodyColor', 'caliperColor', 'rimColor', 'rimStyle', 'spoilerStyle', 'finish',
-        'bodyKit', 'neonColor', 'windowTint', 'vinylStyle'
+        'bodyKit', 'neonColor', 'windowTint', 'vinylStyle',
+        'taillightStyle', 'exhaustStyle', 'tireStyle', 'weatherWear'
       ])
       && data.paint.bodyColor is string && data.paint.bodyColor.size() <= 16
       && data.paint.caliperColor is string && data.paint.caliperColor.size() <= 16
@@ -90,6 +91,10 @@ service cloud.firestore {
       && (!('neonColor' in data.paint) || (data.paint.neonColor is string && data.paint.neonColor.size() <= 16))
       && (!('windowTint' in data.paint) || (data.paint.windowTint is string && data.paint.windowTint.size() <= 24))
       && (!('vinylStyle' in data.paint) || (data.paint.vinylStyle is string && data.paint.vinylStyle.size() <= 24))
+      && (!('taillightStyle' in data.paint) || (data.paint.taillightStyle is string && data.paint.taillightStyle.size() <= 24))
+      && (!('exhaustStyle' in data.paint) || (data.paint.exhaustStyle is string && data.paint.exhaustStyle.size() <= 24))
+      && (!('tireStyle' in data.paint) || (data.paint.tireStyle is string && data.paint.tireStyle.size() <= 24))
+      && (!('weatherWear' in data.paint) || (data.paint.weatherWear is int && data.paint.weatherWear >= 0 && data.paint.weatherWear <= 100))
       && data.acquiredAt is timestamp;
     }
 

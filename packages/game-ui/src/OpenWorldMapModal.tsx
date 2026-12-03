@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Cloud,
   CloudFog,
   CloudRain,
   Compass,
@@ -12,6 +13,7 @@ import {
   Navigation,
   Play,
   Sun,
+  Sunrise,
   Sunset,
   Wrench,
   X,
@@ -20,14 +22,18 @@ import {
 import {
   OPEN_WORLD_CITIES,
   OPEN_WORLD_LOCATIONS,
-  OPEN_WORLD_ROAD_SEGMENTS,
 } from '@street-racing/game-config';
 import type {
+  NavigationRouteMode,
+  NavigationTelemetryState,
   OpenWorldActivityType,
   OpenWorldCityId,
   OpenWorldLocation,
   OpenWorldWeatherMode,
+  TaxiBookingRequest,
+  Vec3Tuple,
 } from '@street-racing/shared-types';
+import { FullMap } from './FullMap';
 
 interface OpenWorldMapModalProps {
   inSession: boolean;
@@ -35,6 +41,11 @@ interface OpenWorldMapModalProps {
   playerZ?: number;
   playerHeading?: number;
   activeWaypointId: string | null;
+  activeBooking?: TaxiBookingRequest | null;
+  navigation?: NavigationTelemetryState | null;
+  navigationRoutePoints?: Vec3Tuple[];
+  routeMode?: NavigationRouteMode;
+  onChangeRouteMode?: (mode: NavigationRouteMode) => void;
   weather: OpenWorldWeatherMode;
   autoTimeCycle: boolean;
   onSelectWeather: (weather: OpenWorldWeatherMode) => void;
@@ -49,18 +60,6 @@ interface OpenWorldMapModalProps {
   onLaunchActivityRace?: (trackId: string) => void;
   onOpenDhakaRealView?: () => void;
   onClose: () => void;
-}
-
-const WORLD_MIN = -780;
-const WORLD_MAX = 780;
-const SVG_SIZE = 640;
-
-function worldToSvg(wx: number, wz: number): [number, number] {
-  const pad = 34;
-  const span = WORLD_MAX - WORLD_MIN;
-  const sx = pad + ((wx - WORLD_MIN) / span) * (SVG_SIZE - pad * 2);
-  const sy = pad + ((wz - WORLD_MIN) / span) * (SVG_SIZE - pad * 2);
-  return [sx, sy];
 }
 
 const ACTIVITY_LABELS: Record<OpenWorldActivityType, string> = {
@@ -101,6 +100,11 @@ export const OpenWorldMapModal: React.FC<OpenWorldMapModalProps> = ({
   playerZ = -450,
   playerHeading = 0,
   activeWaypointId,
+  activeBooking = null,
+  navigation = null,
+  navigationRoutePoints = [],
+  routeMode = 'fastest',
+  onChangeRouteMode,
   weather,
   autoTimeCycle,
   onSelectWeather,
@@ -129,13 +133,6 @@ export const OpenWorldMapModal: React.FC<OpenWorldMapModalProps> = ({
     [selectedCityId],
   );
 
-  const [pxSvg, pySvg] = worldToSvg(playerX, playerZ);
-  const activeWp = activeWaypointId
-    ? OPEN_WORLD_LOCATIONS.find((l) => l.id === activeWaypointId) ?? null
-    : null;
-  const wpSvg = activeWp ? worldToSvg(activeWp.x, activeWp.z) : null;
-  const playerDeg = (playerHeading * 180) / Math.PI;
-
   const distToSelected = Math.round(
     Math.hypot(selectedLoc.x - playerX, selectedLoc.z - playerZ),
   );
@@ -161,10 +158,10 @@ export const OpenWorldMapModal: React.FC<OpenWorldMapModalProps> = ({
             <Compass className="h-5 w-5 shrink-0 text-rose-500" />
             <div>
               <h2 className="font-display text-lg font-bold uppercase tracking-wider text-white sm:text-xl">
-                Connected Four-City Open World Map
+                Connected Four-City Open World GPS Map
               </h2>
               <p className="text-xs text-slate-400">
-                Metro City · Ocean City · Mountain City · Industrial City — seamless highways, bridges & tunnels
+                Metro City · Ocean City · Mountain City · Industrial City — drag to pan, scroll or tap +/- to zoom
               </p>
             </div>
           </div>
@@ -181,204 +178,27 @@ export const OpenWorldMapModal: React.FC<OpenWorldMapModalProps> = ({
 
         <div className="carbon-scroll flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.55fr_1fr]">
-            {/* Left: Interactive SVG Road Network Map */}
+            {/* Left: Interactive Zoomable/Pannable Road Network Map */}
             <div className="space-y-4">
-              <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#070a11]">
-                <svg
-                  viewBox={`0 0 ${SVG_SIZE} ${SVG_SIZE}`}
-                  className="block aspect-square max-h-[520px] w-full"
-                >
-                  {/* 4 Biome Quadrants */}
-                  <rect x="0" y="0" width="320" height="320" fill="#111827" />
-                  <rect x="320" y="0" width="320" height="320" fill="#0c263d" />
-                  <rect x="0" y="320" width="320" height="320" fill="#0f291e" />
-                  <rect x="320" y="320" width="320" height="320" fill="#271c12" />
-
-                  {/* Ocean Bay East Coast */}
-                  <path
-                    d="M 555 0 L 640 0 L 640 310 L 580 280 Q 595 160 555 0 Z"
-                    fill="#0369a1"
-                    opacity="0.55"
-                  />
-
-                  {/* Subtle Grid Lines */}
-                  {[160, 320, 480].map((g) => (
-                    <React.Fragment key={g}>
-                      <line
-                        x1={g}
-                        y1={0}
-                        x2={g}
-                        y2={SVG_SIZE}
-                        stroke="rgba(255,255,255,0.06)"
-                        strokeDasharray="4 6"
-                      />
-                      <line
-                        x1={0}
-                        y1={g}
-                        x2={SVG_SIZE}
-                        y2={g}
-                        stroke="rgba(255,255,255,0.06)"
-                        strokeDasharray="4 6"
-                      />
-                    </React.Fragment>
-                  ))}
-
-                  {/* Connected Road Segments */}
-                  {OPEN_WORLD_ROAD_SEGMENTS.map((seg) => {
-                    const pts = seg.points
-                      .map((p) => {
-                        const [sx, sy] = worldToSvg(p.x, p.z);
-                        return `${sx.toFixed(1)},${sy.toFixed(1)}`;
-                      })
-                      .join(' ');
-                    const strokeColor =
-                      seg.kind === 'bridge'
-                        ? '#38bdf8'
-                        : seg.kind === 'tunnel'
-                          ? '#a855f7'
-                          : seg.kind === 'highway'
-                            ? '#fbbf24'
-                            : seg.kind === 'mountain_pass'
-                              ? '#34d399'
-                              : '#94a3b8';
-                    return (
-                      <g key={seg.segmentId}>
-                        <polyline
-                          points={pts}
-                          fill="none"
-                          stroke="#020617"
-                          strokeWidth={seg.kind === 'highway' ? 10 : 8}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <polyline
-                          points={pts}
-                          fill="none"
-                          stroke={strokeColor}
-                          strokeWidth={seg.kind === 'highway' ? 4.5 : 3.2}
-                          strokeDasharray={seg.kind === 'tunnel' ? '7 4' : undefined}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </g>
-                    );
-                  })}
-
-                  {/* Active GPS Route Line */}
-                  {inSession && wpSvg && (
-                    <line
-                      x1={pxSvg}
-                      y1={pySvg}
-                      x2={wpSvg[0]}
-                      y2={wpSvg[1]}
-                      stroke="#f43f5e"
-                      strokeWidth="2.5"
-                      strokeDasharray="6 4"
-                    />
-                  )}
-
-                  {/* City Region Labels */}
-                  {OPEN_WORLD_CITIES.map((city) => {
-                    const [cx, cy] = worldToSvg(city.centerX, city.centerZ);
-                    const isSel = selectedCityId === city.cityId;
-                    return (
-                      <g
-                        key={city.cityId}
-                        onClick={() => setSelectedCityId(city.cityId)}
-                        className="cursor-pointer"
-                      >
-                        <rect
-                          x={cx - 56}
-                          y={cy - 13}
-                          width="112"
-                          height="24"
-                          rx="6"
-                          fill={isSel ? city.accentColor : 'rgba(9, 13, 22, 0.86)'}
-                          stroke={city.accentColor}
-                          strokeWidth="1.5"
-                        />
-                        <text
-                          x={cx}
-                          y={cy + 3}
-                          textAnchor="middle"
-                          fill="#ffffff"
-                          fontSize="11"
-                          fontWeight="bold"
-                        >
-                          {city.name.toUpperCase()}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* Discoverable Activity Pins */}
-                  {OPEN_WORLD_LOCATIONS.map((loc) => {
-                    const [lx, ly] = worldToSvg(loc.x, loc.z);
-                    const isSelected = selectedLocId === loc.id;
-                    const isWaypoint = activeWaypointId === loc.id;
-                    return (
-                      <g
-                        key={loc.id}
-                        onClick={() => {
-                          setSelectedLocId(loc.id);
-                          setSelectedCityId(loc.cityId);
-                        }}
-                        className="cursor-pointer"
-                      >
-                        {isWaypoint && (
-                          <circle
-                            cx={lx}
-                            cy={ly}
-                            r="13"
-                            fill="none"
-                            stroke="#f43f5e"
-                            strokeWidth="2"
-                          />
-                        )}
-                        <circle
-                          cx={lx}
-                          cy={ly}
-                          r={isSelected ? 9 : 7}
-                          fill={loc.accentColor}
-                          stroke="#ffffff"
-                          strokeWidth={isSelected ? 2.4 : 1.5}
-                        />
-                      </g>
-                    );
-                  })}
-
-                  {/* Player Live Heading Marker */}
-                  {inSession && (
-                    <g transform={`translate(${pxSvg}, ${pySvg}) rotate(${-playerDeg + 180})`}>
-                      <polygon
-                        points="0,-12 9,9 0,4 -9,9"
-                        fill="#e11d48"
-                        stroke="#ffffff"
-                        strokeWidth="2"
-                      />
-                    </g>
-                  )}
-                </svg>
-
-                {/* Road Legend */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#0d111a] px-4 py-2.5 text-[11px] text-slate-300">
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-4 rounded bg-[#94a3b8]" /> City Street
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-4 rounded bg-[#fbbf24]" /> Highway
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-4 rounded bg-[#38bdf8]" /> Ocean Bridge
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-4 rounded bg-[#a855f7]" /> Rock Tunnel
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-4 rounded bg-[#34d399]" /> Mountain Pass
-                  </span>
-                </div>
-              </div>
+              <FullMap
+                inSession={inSession}
+                playerX={playerX}
+                playerZ={playerZ}
+                playerHeading={playerHeading}
+                activeWaypointId={activeWaypointId}
+                selectedLocId={selectedLocId}
+                selectedCityId={selectedCityId}
+                activeBooking={activeBooking}
+                navigation={navigation}
+                navigationRoutePoints={navigationRoutePoints}
+                routeMode={routeMode}
+                onChangeRouteMode={onChangeRouteMode}
+                onSelectLocation={(locId, cityId) => {
+                  setSelectedLocId(locId);
+                  setSelectedCityId(cityId);
+                }}
+                onSelectCity={(cityId) => setSelectedCityId(cityId)}
+              />
 
               {/* 4 Connected Cities Quick Strip */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
